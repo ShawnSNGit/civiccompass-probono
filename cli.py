@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""
+CivicCompass CLI — Command-Line Interface for Nonprofit & Grant Compliance.
+
+Usage examples:
+  python3 cli.py eligibility --receipts 35000 --assets 40000 --entity corporation
+  python3 cli.py form990 --receipts 120000 --assets 250000 --fye 12 --year 2026
+  python3 cli.py lobbying --epe 750000 --direct 60000 --grassroots 20000
+  python3 cli.py support --gifts 600000 --investment 25000 --donors 120000,80000
+  python3 cli.py uniform-guidance --federal-expended 1100000 --direct 500000 --equipment 30000 --subawards 80000,35000
+  python3 cli.py lint-articles --file articles.txt
+"""
+
+import argparse
+import json
+import sys
+from typing import List
+
+from core.articles_linter import lint_articles_of_incorporation, SAFE_HARBOR_CLAUSES
+from core.form1023_eligibility import Form1023Profile, evaluate_1023_eligibility
+from core.form990_determiner import Form990Input, determine_form990_requirement
+from core.lobbying_501h import calculate_501h_limits
+from core.public_support import calculate_public_support_schedule_a
+from core.uniform_guidance import evaluate_uniform_guidance_award
+
+
+def _parse_csv_floats(raw: str) -> List[float]:
+    if not raw:
+        return []
+    out = []
+    for part in raw.split(","):
+        part = part.strip().replace("$", "")
+        if part:
+            out.append(float(part))
+    return out
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="civiccompass",
+        description="Deterministic 501(c)(3) tax and 2 CFR Part 200 grant compliance calculators.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    # 1. Form 1023 vs. 1023-EZ
+    p_elig = sub.add_parser("eligibility", help="Evaluate IRS Form 1023 vs. Form 1023-EZ eligibility")
+    p_elig.add_argument("--receipts", type=float, default=0.0, help="Max annual gross receipts ($)")
+    p_elig.add_argument("--assets", type=float, default=0.0, help="Total assets fair market value ($)")
+    p_elig.add_argument("--entity", type=str, default="corporation", choices=["corporation", "unincorporated_association", "trust", "llc"])
+    p_elig.add_argument("--church", action="store_true", help="Organization is a church or convention of churches")
+    p_elig.add_argument("--school", action="store_true", help="Organization is a school, college, or university")
+    p_elig.add_argument("--hospital", action="store_true", help="Organization is a hospital or medical research org")
+    p_elig.add_argument("--supporting", action="store_true", help="IRC 509(a)(3) supporting organization")
+
+    # 2. Form 990 Determiner
+    p_990 = sub.add_parser("form990", help="Determine required annual Form 990 series return and due dates")
+    p_990.add_argument("--receipts", type=float, required=True, help="Current tax year gross receipts ($)")
+    p_990.add_argument("--avg-receipts", type=float, default=None, help="3-year average gross receipts ($)")
+    p_990.add_argument("--assets", type=float, required=True, help="End-of-year total assets ($)")
+    p_990.add_argument("--ubi", type=float, default=0.0, help="Gross unrelated business income ($)")
+    p_990.add_argument("--fye", type=int, default=12, help="Fiscal year-end month (1-12)")
+    p_990.add_argument("--year", type=int, default=2026, help="Tax year")
+    p_990.add_argument("--missed-years", type=int, default=0, help="Consecutive prior years unfiled")
+    p_990.add_argument("--private-foundation", action="store_true", help="Classified as Private Foundation")
+
+    # 3. 501(h) Lobbying Calculator
+    p_lob = sub.add_parser("lobbying", help="Calculate IRC 501(h) and 4911 lobbying expenditure ceilings")
+    p_lob.add_argument("--epe", type=float, required=True, help="Exempt purpose expenditures ($)")
+    p_lob.add_argument("--direct", type=float, default=0.0, help="Direct lobbying expenditures ($)")
+    p_lob.add_argument("--grassroots", type=float, default=0.0, help="Grassroots lobbying expenditures ($)")
+
+    # 4. Schedule A Public Support Calculator
+    p_sup = sub.add_parser("support", help="Calculate 5-year Schedule A Part II public support percentage")
+    p_sup.add_argument("--gifts", type=float, required=True, help="5-year total gifts, grants, and contributions ($)")
+    p_sup.add_argument("--gov-services", type=float, default=0.0, help="5-year tax revenues & gov facilities ($)")
+    p_sup.add_argument("--investment", type=float, default=0.0, help="5-year gross investment income ($)")
+    p_sup.add_argument("--ubi-net", type=float, default=0.0, help="5-year net unrelated business income ($)")
+    p_sup.add_argument("--other", type=float, default=0.0, help="5-year other income ($)")
+    p_sup.add_argument("--donors", type=str, default="", help="Comma-separated 5-year private donor totals ($)")
+
+    # 5. OMB Uniform Guidance (2 CFR Part 200)
+    p_ug = sub.add_parser("uniform-guidance", help="Evaluate 2 CFR Part 200 Single Audit and MTDC indirect costs")
+    p_ug.add_argument("--federal-expended", type=float, required=True, help="Total FY federal awards expended ($)")
+    p_ug.add_argument("--direct", type=float, required=True, help="Award total direct costs ($)")
+    p_ug.add_argument("--equipment", type=float, default=0.0, help="Equipment and capital expenditures ($)")
+    p_ug.add_argument("--subawards", type=str, default="", help="Comma-separated individual subaward amounts ($)")
+    p_ug.add_argument("--legacy-pre-2024", action="store_true", help="Use pre-Oct 2024 thresholds ($750k / 10% / $25k)")
+
+    # 6. Articles of Incorporation Linter
+    p_lint = sub.add_parser("lint-articles", help="Audit draft Articles of Incorporation against 26 CFR 1.501(c)(3)-1(b)")
+    p_lint.add_argument("--file", type=str, default=None, help="Path to text file containing draft Articles")
+    p_lint.add_argument("--sample", action="store_true", help="Run linter against IRS Pub 557 safe-harbor clauses")
+
+    return parser
+
+
+def main(argv: List[str] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    if args.command == "eligibility":
+        prof = Form1023Profile(
+            entity_type=args.entity,
+            gross_receipts_past_3_years=[args.receipts],
+            gross_receipts_projected_3_years=[args.receipts],
+            total_assets_fair_market_value=args.assets,
+            is_church_or_convention=args.church,
+            is_school_college_university=args.school,
+            is_hospital_or_medical_research=args.hospital,
+            is_supporting_organization_509a3=args.supporting,
+        )
+        result = evaluate_1023_eligibility(prof)
+    elif args.command == "form990":
+        avg_r = args.avg_receipts if args.avg_receipts is not None else args.receipts
+        inp = Form990Input(
+            is_private_foundation=args.private_foundation,
+            gross_receipts_current_year=args.receipts,
+            gross_receipts_3yr_average=avg_r,
+            total_assets_end_of_year=args.assets,
+            unrelated_business_gross_income=args.ubi,
+            fiscal_year_end_month=args.fye,
+            tax_year=args.year,
+            consecutive_missed_years=args.missed_years,
+        )
+        result = determine_form990_requirement(inp)
+    elif args.command == "lobbying":
+        result = calculate_501h_limits(
+            exempt_purpose_expenditures=args.epe,
+            direct_lobbying_spent=args.direct,
+            grassroots_lobbying_spent=args.grassroots,
+        )
+    elif args.command == "support":
+        result = calculate_public_support_schedule_a(
+            five_year_gifts_grants_contributions=args.gifts,
+            five_year_tax_revenues_and_gov_services=args.gov_services,
+            five_year_gross_investment_income=args.investment,
+            five_year_net_unrelated_business_income=args.ubi_net,
+            five_year_other_income=args.other,
+            major_private_donor_5yr_totals=_parse_csv_floats(args.donors),
+        )
+    elif args.command == "uniform-guidance":
+        result = evaluate_uniform_guidance_award(
+            total_federal_expenditures_fy=args.federal_expended,
+            direct_costs_total=args.direct,
+            equipment_capital_expenditures=args.equipment,
+            subaward_amounts=_parse_csv_floats(args.subawards),
+            apply_2024_revisions=not args.legacy_pre_2024,
+        )
+    elif args.command == "lint-articles":
+        if args.sample:
+            text = "\n\n".join(SAFE_HARBOR_CLAUSES.values())
+        elif args.file:
+            with open(args.file, "r", encoding="utf-8") as f:
+                text = f.read()
+        else:
+            text = sys.stdin.read()
+        result = lint_articles_of_incorporation(text)
+    else:
+        parser.print_help()
+        return 1
+
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

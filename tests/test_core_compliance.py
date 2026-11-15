@@ -1,0 +1,236 @@
+"""
+Unit Test Suite for CivicCompass Core Compliance Calculators & Data Integrity.
+"""
+
+from datetime import date
+import json
+import os
+import unittest
+
+from cli import main as cli_main
+from core.articles_linter import lint_articles_of_incorporation, SAFE_HARBOR_CLAUSES
+from core.form1023_eligibility import Form1023Profile, evaluate_1023_eligibility
+from core.form990_determiner import Form990Input, determine_form990_requirement
+from core.lobbying_501h import calculate_501h_limits, compute_lobbying_nontaxable_amount
+from core.public_support import calculate_public_support_schedule_a
+from core.uniform_guidance import evaluate_uniform_guidance_award, GRANT_PROGRAMS
+
+
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+class TestForm1023Eligibility(unittest.TestCase):
+    def test_small_corporation_qualifies_for_1023_ez(self):
+        profile = Form1023Profile(
+            entity_type="corporation",
+            gross_receipts_past_3_years=[12_000, 24_000, 35_000],
+            gross_receipts_projected_3_years=[40_000, 45_000, 49_000],
+            total_assets_fair_market_value=80_000,
+            formation_date=date(2025, 6, 1),
+            submission_date=date(2026, 6, 1),
+        )
+        res = evaluate_1023_eligibility(profile)
+        self.assertTrue(res["eligible_for_1023_ez"])
+        self.assertEqual(res["recommended_form"], "Form 1023-EZ")
+        self.assertEqual(res["irs_user_fee_usd"], 275)
+        self.assertTrue(res["retroactive_exemption"]["within_27_month_window"])
+
+    def test_gross_receipts_above_50k_requires_full_1023(self):
+        profile = Form1023Profile(
+            gross_receipts_past_3_years=[10_000, 55_000, 30_000],
+            total_assets_fair_market_value=50_000,
+        )
+        res = evaluate_1023_eligibility(profile)
+        self.assertFalse(res["eligible_for_1023_ez"])
+        self.assertEqual(res["recommended_form"], "Form 1023 (Full Application)")
+        self.assertEqual(res["irs_user_fee_usd"], 600)
+
+    def test_llc_and_hospital_disqualifiers(self):
+        profile = Form1023Profile(
+            entity_type="llc",
+            is_hospital_or_medical_research=True,
+        )
+        res = evaluate_1023_eligibility(profile)
+        self.assertFalse(res["eligible_for_1023_ez"])
+        self.assertEqual(len(res["disqualifiers"]), 2)
+
+    def test_27_month_retroactive_window_expired(self):
+        profile = Form1023Profile(
+            formation_date=date(2023, 1, 10),
+            submission_date=date(2026, 6, 15),
+        )
+        res = evaluate_1023_eligibility(profile)
+        self.assertFalse(res["retroactive_exemption"]["within_27_month_window"])
+        self.assertGreater(res["retroactive_exemption"]["months_since_formation"], 27)
+
+
+class TestForm990Determiner(unittest.TestCase):
+    def test_form_990n_eligibility_and_deadlines(self):
+        res = determine_form990_requirement(
+            Form990Input(
+                gross_receipts_current_year=32_000,
+                gross_receipts_3yr_average=28_000,
+                total_assets_end_of_year=45_000,
+                fiscal_year_end_month=12,
+                tax_year=2026,
+            )
+        )
+        self.assertEqual(res["primary_form"], "Form 990-N (e-Postcard)")
+        self.assertEqual(res["original_due_date"], "2027-05-15")
+        self.assertFalse(res["form_8868_available"])
+
+    def test_form_990ez_and_990t_trigger(self):
+        res = determine_form990_requirement(
+            Form990Input(
+                gross_receipts_current_year=145_000,
+                gross_receipts_3yr_average=120_000,
+                total_assets_end_of_year=310_000,
+                unrelated_business_gross_income=1_500,
+                fiscal_year_end_month=6,
+                tax_year=2026,
+            )
+        )
+        self.assertEqual(res["primary_form"], "Form 990-EZ")
+        self.assertTrue(res["requires_form_990t"])
+        self.assertEqual(res["original_due_date"], "2026-11-15")
+        self.assertEqual(res["extended_due_date_form_8868"], "2027-05-15")
+
+    def test_full_form_990_and_3yr_revocation(self):
+        res = determine_form990_requirement(
+            Form990Input(
+                gross_receipts_current_year=180_000,
+                total_assets_end_of_year=525_000,
+                consecutive_missed_years=3,
+            )
+        )
+        self.assertEqual(res["primary_form"], "Form 990 (Full Return)")
+        self.assertEqual(res["revocation_risk_level"], "REVOKED")
+
+
+class TestLobbying501hCalculator(unittest.TestCase):
+    def test_sliding_scale_tiers_and_1m_cap(self):
+        # Tier 1: 20% of $400,000 = $80,000
+        self.assertEqual(compute_lobbying_nontaxable_amount(400_000), 80_000.0)
+        # Tier 2: $100,000 + 15% of $250,000 = $137,500
+        self.assertEqual(compute_lobbying_nontaxable_amount(750_000), 137_500.0)
+        # Tier 3: $175,000 + 10% of $200,000 = $195,000
+        self.assertEqual(compute_lobbying_nontaxable_amount(1_200_000), 195_000.0)
+        # Tier 4: $225,000 + 5% of $500,000 = $250,000
+        self.assertEqual(compute_lobbying_nontaxable_amount(2_000_000), 250_000.0)
+        # Hard cap at $17M+: $1,000,000
+        self.assertEqual(compute_lobbying_nontaxable_amount(20_000_000), 1_000_000.0)
+
+    def test_excess_grassroots_triggers_4911_excise_tax(self):
+        # At $500,000 EPE: Total limit = $100,000; Grassroots limit = $25,000
+        res = calculate_501h_limits(
+            exempt_purpose_expenditures=500_000,
+            direct_lobbying_spent=40_000,
+            grassroots_lobbying_spent=35_000,  # $10,000 over grassroots limit
+        )
+        self.assertFalse(res["within_annual_safe_harbor"])
+        self.assertEqual(res["excess_total_lobbying"], 0.0)
+        self.assertEqual(res["excess_grassroots_lobbying"], 10_000.0)
+        self.assertEqual(res["excise_tax_due_4911a"], 2_500.0)
+
+
+class TestPublicSupportScheduleA(unittest.TestCase):
+    def test_two_percent_donor_cap_and_safe_harbor(self):
+        # Total support = $500,000 -> 2% cap = $10,000 per private donor
+        # Two major private donors gave $60,000 each -> $50,000 excess each ($100,000 excluded)
+        # Qualifying public support = $480,000 - $100,000 = $380,000 -> 76.0%
+        res = calculate_public_support_schedule_a(
+            five_year_gifts_grants_contributions=480_000,
+            five_year_gross_investment_income=20_000,
+            major_private_donor_5yr_totals=[60_000, 60_000],
+        )
+        self.assertEqual(res["total_support_5yr"], 500_000.0)
+        self.assertEqual(res["two_percent_donor_cap_amount"], 10_000.0)
+        self.assertEqual(res["excess_contributions_excluded"], 100_000.0)
+        self.assertEqual(res["qualifying_public_support_numerator"], 380_000.0)
+        self.assertEqual(res["public_support_percentage"], 76.0)
+        self.assertEqual(res["classification"], "PUBLIC_CHARITY_33_PCT_SAFE_HARBOR")
+
+    def test_facts_and_circumstances_band(self):
+        # One private founder gave $450,000 out of $500,000 total support
+        # 2% cap = $10,000 -> $440,000 excluded -> numerator = $60,000 -> 12.0%
+        res = calculate_public_support_schedule_a(
+            five_year_gifts_grants_contributions=500_000,
+            major_private_donor_5yr_totals=[450_000],
+        )
+        self.assertEqual(res["public_support_percentage"], 12.0)
+        self.assertEqual(res["classification"], "FACTS_AND_CIRCUMSTANCES_10_TO_33_PCT")
+
+
+class TestUniformGuidance2024Revisions(unittest.TestCase):
+    def test_2024_vs_legacy_thresholds(self):
+        # $850,000 federal expenditures is below the Oct 2024 $1M Single Audit threshold
+        # but above the pre-Oct 2024 $750k legacy threshold.
+        res_2024 = evaluate_uniform_guidance_award(
+            total_federal_expenditures_fy=850_000,
+            direct_costs_total=500_000,
+            equipment_capital_expenditures=30_000,
+            subaward_amounts=[80_000, 35_000],
+            apply_2024_revisions=True,
+        )
+        self.assertFalse(res_2024["requires_single_audit_2cfr200_501"])
+        # Subaward 1 ($80k) has $30k excluded above $50k cap; Equipment ($30k) excluded -> MTDC = $440,000
+        self.assertEqual(res_2024["modified_total_direct_costs_mtdc"], 440_000.0)
+        # 15% de minimis on $440,000 = $66,000
+        self.assertEqual(res_2024["indirect_cost_recovery_usd"], 66_000.0)
+
+        res_legacy = evaluate_uniform_guidance_award(
+            total_federal_expenditures_fy=850_000,
+            direct_costs_total=500_000,
+            equipment_capital_expenditures=30_000,
+            subaward_amounts=[80_000, 35_000],
+            apply_2024_revisions=False,
+        )
+        self.assertTrue(res_legacy["requires_single_audit_2cfr200_501"])
+        # Legacy $25k subaward cap excludes ($55k + $10k = $65k) + $30k equipment -> MTDC = $405,000
+        self.assertEqual(res_legacy["modified_total_direct_costs_mtdc"], 405_000.0)
+        # 10% legacy de minimis on $405,000 = $40,500
+        self.assertEqual(res_legacy["indirect_cost_recovery_usd"], 40_500.0)
+
+
+class TestArticlesLinterAndDataIntegrity(unittest.TestCase):
+    def test_safe_harbor_clauses_pass_linter(self):
+        full_text = "\n\n".join(SAFE_HARBOR_CLAUSES.values())
+        audit = lint_articles_of_incorporation(full_text)
+        self.assertTrue(audit["passes_organizational_test"])
+        self.assertEqual(audit["passed_checks"], 4)
+
+    def test_defective_articles_flagged(self):
+        bad_text = "This corporation is formed to engage in any lawful business in the State."
+        audit = lint_articles_of_incorporation(bad_text)
+        self.assertFalse(audit["passes_organizational_test"])
+        self.assertEqual(audit["passed_checks"], 0)
+        self.assertIn("purpose_clause", audit["recommended_irs_pub557_clauses"])
+        self.assertIn("dissolution_clause", audit["recommended_irs_pub557_clauses"])
+
+    def test_json_datasets_have_zero_duplicates(self):
+        with open(os.path.join(BASE_DIR, "data", "quiz_bank.json"), encoding="utf-8") as f:
+            quiz = json.load(f)
+        questions = [q["q"] for q in quiz]
+        self.assertEqual(len(questions), len(set(questions)), "Duplicate questions found in quiz_bank.json")
+
+        with open(os.path.join(BASE_DIR, "data", "irs_dos_donts.json"), encoding="utf-8") as f:
+            dd = json.load(f)
+        for step_key, step_val in dd.items():
+            self.assertEqual(len(step_val["dos"]), len(set(step_val["dos"])), f"Duplicate DOs in {step_key}")
+            self.assertEqual(len(step_val["donts"]), len(set(step_val["donts"])), f"Duplicate DONTs in {step_key}")
+
+        with open(os.path.join(BASE_DIR, "data", "guides_content.json"), encoding="utf-8") as f:
+            guides = json.load(f)
+        self.assertEqual(len(guides), 50)
+        first_sentences = [v[0] for v in guides.values()]
+        self.assertEqual(len(first_sentences), len(set(first_sentences)), "Duplicate guide openings found")
+
+    def test_cli_entrypoints(self):
+        rc = cli_main(["lobbying", "--epe", "500000", "--direct", "20000", "--grassroots", "5000"])
+        self.assertEqual(rc, 0)
+        rc2 = cli_main(["lint-articles", "--sample"])
+        self.assertEqual(rc2, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
