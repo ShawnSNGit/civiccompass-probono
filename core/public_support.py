@@ -59,6 +59,16 @@ def calculate_public_support_schedule_a(
     if major_private_donor_5yr_totals is None:
         major_private_donor_5yr_totals = []
 
+    if (
+        five_year_gifts_grants_contributions < 0
+        or five_year_tax_revenues_and_gov_services < 0
+        or five_year_gross_investment_income < 0
+        or five_year_net_unrelated_business_income < 0
+        or five_year_other_income < 0
+        or any(float(x) < 0 for x in major_private_donor_5yr_totals)
+    ):
+        raise ValueError("Support and donor contribution amounts cannot be negative")
+
     section_a_public_base = float(five_year_gifts_grants_contributions) + float(
         five_year_tax_revenues_and_gov_services
     )

@@ -85,6 +85,13 @@ def evaluate_1023_eligibility(profile: Form1023Profile) -> Dict[str, object]:
     disqualifiers: List[Dict[str, str]] = []
     warnings: List[str] = []
 
+    if (
+        profile.total_assets_fair_market_value < 0
+        or any(float(x) < 0 for x in profile.gross_receipts_past_3_years)
+        or any(float(x) < 0 for x in profile.gross_receipts_projected_3_years)
+    ):
+        raise ValueError("Gross receipts and total assets cannot be negative")
+
     # 1. Gross receipts check (past 3 years and projected 3 years)
     max_past = max(profile.gross_receipts_past_3_years) if profile.gross_receipts_past_3_years else 0.0
     max_proj = max(profile.gross_receipts_projected_3_years) if profile.gross_receipts_projected_3_years else 0.0

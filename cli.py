@@ -55,6 +55,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_elig.add_argument("--school", action="store_true", help="Organization is a school, college, or university")
     p_elig.add_argument("--hospital", action="store_true", help="Organization is a hospital or medical research org")
     p_elig.add_argument("--supporting", action="store_true", help="IRC 509(a)(3) supporting organization")
+    p_elig.add_argument("--formation-date", type=str, default=None, help="Legal formation date (YYYY-MM-DD)")
+    p_elig.add_argument("--submission-date", type=str, default=None, help="Planned Pay.gov submission date (YYYY-MM-DD)")
 
     # 2. Form 990 Determiner
     p_990 = sub.add_parser("form990", help="Determine required annual Form 990 series return and due dates")
@@ -66,6 +68,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_990.add_argument("--year", type=int, default=2026, help="Tax year")
     p_990.add_argument("--missed-years", type=int, default=0, help="Consecutive prior years unfiled")
     p_990.add_argument("--private-foundation", action="store_true", help="Classified as Private Foundation")
+    p_990.add_argument("--church", action="store_true", help="Church or integrated auxiliary of a church")
+    p_990.add_argument("--hospital", action="store_true", help="Operates one or more hospital facilities")
+    p_990.add_argument("--daf", action="store_true", help="Sponsors Donor Advised Funds (IRC 4966)")
+    p_990.add_argument("--supporting", action="store_true", help="IRC 509(a)(3) supporting organization")
 
     # 3. 501(h) Lobbying Calculator
     p_lob = sub.add_parser("lobbying", help="Calculate IRC 501(h) and 4911 lobbying expenditure ceilings")
@@ -134,119 +140,129 @@ def main(argv: List[str] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    if args.command == "eligibility":
-        prof = Form1023Profile(
-            entity_type=args.entity,
-            gross_receipts_past_3_years=[args.receipts],
-            gross_receipts_projected_3_years=[args.receipts],
-            total_assets_fair_market_value=args.assets,
-            is_church_or_convention=args.church,
-            is_school_college_university=args.school,
-            is_hospital_or_medical_research=args.hospital,
-            is_supporting_organization_509a3=args.supporting,
-        )
-        result = evaluate_1023_eligibility(prof)
-    elif args.command == "form990":
-        avg_r = args.avg_receipts if args.avg_receipts is not None else args.receipts
-        inp = Form990Input(
-            is_private_foundation=args.private_foundation,
-            gross_receipts_current_year=args.receipts,
-            gross_receipts_3yr_average=avg_r,
-            total_assets_end_of_year=args.assets,
-            unrelated_business_gross_income=args.ubi,
-            fiscal_year_end_month=args.fye,
-            tax_year=args.year,
-            consecutive_missed_years=args.missed_years,
-        )
-        result = determine_form990_requirement(inp)
-    elif args.command == "lobbying":
-        result = calculate_501h_limits(
-            exempt_purpose_expenditures=args.epe,
-            direct_lobbying_spent=args.direct,
-            grassroots_lobbying_spent=args.grassroots,
-        )
-    elif args.command == "support":
-        result = calculate_public_support_schedule_a(
-            five_year_gifts_grants_contributions=args.gifts,
-            five_year_tax_revenues_and_gov_services=args.gov_services,
-            five_year_gross_investment_income=args.investment,
-            five_year_net_unrelated_business_income=args.ubi_net,
-            five_year_other_income=args.other,
-            major_private_donor_5yr_totals=_parse_csv_floats(args.donors),
-        )
-    elif args.command == "uniform-guidance":
-        result = evaluate_uniform_guidance_award(
-            total_federal_expenditures_fy=args.federal_expended,
-            direct_costs_total=args.direct,
-            equipment_capital_expenditures=args.equipment,
-            subaward_amounts=_parse_csv_floats(args.subawards),
-            apply_2024_revisions=not args.legacy_pre_2024,
-            other_mtdc_exclusions=args.other_exclusions,
-        )
-    elif args.command == "lint-articles":
-        if args.sample:
-            text = "\n\n".join(SAFE_HARBOR_CLAUSES.values())
-        elif args.file:
-            with open(args.file, "r", encoding="utf-8") as f:
-                text = f.read()
-        else:
-            text = sys.stdin.read()
-        result = lint_articles_of_incorporation(text)
-    elif args.command == "donor-receipt":
-        result = generate_donor_acknowledgment(
-            DonorReceiptInput(
-                organization_name=args.org_name,
-                organization_ein=args.ein,
-                donor_name=args.donor,
-                contribution_date=date.fromisoformat(args.date),
-                contribution_type=args.type,
-                cash_amount=args.amount,
-                fmv_goods_or_services_provided=args.fmv_goods,
-                goods_or_services_description=args.goods_desc,
-                noncash_property_description=args.property_desc,
-                donor_estimated_noncash_value=args.donor_est_value,
-                is_intangible_religious_benefit_only=args.intangible_religious,
+    try:
+        if args.command == "eligibility":
+            prof = Form1023Profile(
+                entity_type=args.entity,
+                gross_receipts_past_3_years=[args.receipts],
+                gross_receipts_projected_3_years=[args.receipts],
+                total_assets_fair_market_value=args.assets,
+                is_church_or_convention=args.church,
+                is_school_college_university=args.school,
+                is_hospital_or_medical_research=args.hospital,
+                is_supporting_organization_509a3=args.supporting,
+                formation_date=date.fromisoformat(args.formation_date) if args.formation_date else None,
+                submission_date=date.fromisoformat(args.submission_date) if args.submission_date else None,
             )
-        )
-    elif args.command == "reinstatement":
-        result = evaluate_reinstatement_pathway(
-            ReinstatementInput(
-                revocation_letter_date=date.fromisoformat(args.revocation_date),
-                revocation_list_post_date=date.fromisoformat(args.list_date) if args.list_date else None,
-                planned_application_date=date.fromisoformat(args.apply_date),
-                eligible_for_990ez_or_990n_all_3_years=not args.required_full_990,
-                previously_auto_revoked=args.previously_revoked,
-                eligible_for_form_1023_ez=not args.ineligible_1023ez,
-                can_show_reasonable_cause_one_year=not args.no_reasonable_cause_1yr,
-                can_show_reasonable_cause_all_three_years=args.reasonable_cause_all_3yrs,
+            result = evaluate_1023_eligibility(prof)
+        elif args.command == "form990":
+            avg_r = args.avg_receipts if args.avg_receipts is not None else args.receipts
+            inp = Form990Input(
+                is_private_foundation=args.private_foundation,
+                is_church_or_integrated_auxiliary=args.church,
+                maintains_donor_advised_funds=args.daf,
+                operates_hospital_facility=args.hospital,
+                is_supporting_org_509a3=args.supporting,
+                gross_receipts_current_year=args.receipts,
+                gross_receipts_3yr_average=avg_r,
+                total_assets_end_of_year=args.assets,
+                unrelated_business_gross_income=args.ubi,
+                fiscal_year_end_month=args.fye,
+                tax_year=args.year,
+                consecutive_missed_years=args.missed_years,
             )
-        )
-    elif args.command == "guides":
-        guides_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "guides_content.json")
-        with open(guides_path, "r", encoding="utf-8") as f:
-            guides_data = json.load(f)
-        items = list(guides_data.items())
-        if args.index is not None:
-            if not (1 <= args.index <= len(items)):
-                parser.error(f"--index must be between 1 and {len(items)}")
-            title, paragraphs = items[args.index - 1]
-            result = {"index": args.index, "title": title, "paragraphs": paragraphs}
-        elif args.query:
-            needle = args.query.strip().lower()
-            matches = [
-                {"index": idx, "title": title, "paragraphs": paragraphs}
-                for idx, (title, paragraphs) in enumerate(items, start=1)
-                if needle in (title + " " + " ".join(paragraphs)).lower()
-            ]
-            result = {"query": args.query, "match_count": len(matches), "matches": matches}
+            result = determine_form990_requirement(inp)
+        elif args.command == "lobbying":
+            result = calculate_501h_limits(
+                exempt_purpose_expenditures=args.epe,
+                direct_lobbying_spent=args.direct,
+                grassroots_lobbying_spent=args.grassroots,
+            )
+        elif args.command == "support":
+            result = calculate_public_support_schedule_a(
+                five_year_gifts_grants_contributions=args.gifts,
+                five_year_tax_revenues_and_gov_services=args.gov_services,
+                five_year_gross_investment_income=args.investment,
+                five_year_net_unrelated_business_income=args.ubi_net,
+                five_year_other_income=args.other,
+                major_private_donor_5yr_totals=_parse_csv_floats(args.donors),
+            )
+        elif args.command == "uniform-guidance":
+            result = evaluate_uniform_guidance_award(
+                total_federal_expenditures_fy=args.federal_expended,
+                direct_costs_total=args.direct,
+                equipment_capital_expenditures=args.equipment,
+                subaward_amounts=_parse_csv_floats(args.subawards),
+                apply_2024_revisions=not args.legacy_pre_2024,
+                other_mtdc_exclusions=args.other_exclusions,
+            )
+        elif args.command == "lint-articles":
+            if args.sample:
+                text = "\n\n".join(SAFE_HARBOR_CLAUSES.values())
+            elif args.file:
+                with open(args.file, "r", encoding="utf-8") as f:
+                    text = f.read()
+            else:
+                text = sys.stdin.read()
+            result = lint_articles_of_incorporation(text)
+        elif args.command == "donor-receipt":
+            result = generate_donor_acknowledgment(
+                DonorReceiptInput(
+                    organization_name=args.org_name,
+                    organization_ein=args.ein,
+                    donor_name=args.donor,
+                    contribution_date=date.fromisoformat(args.date),
+                    contribution_type=args.type,
+                    cash_amount=args.amount,
+                    fmv_goods_or_services_provided=args.fmv_goods,
+                    goods_or_services_description=args.goods_desc,
+                    noncash_property_description=args.property_desc,
+                    donor_estimated_noncash_value=args.donor_est_value,
+                    is_intangible_religious_benefit_only=args.intangible_religious,
+                )
+            )
+        elif args.command == "reinstatement":
+            result = evaluate_reinstatement_pathway(
+                ReinstatementInput(
+                    revocation_letter_date=date.fromisoformat(args.revocation_date),
+                    revocation_list_post_date=date.fromisoformat(args.list_date) if args.list_date else None,
+                    planned_application_date=date.fromisoformat(args.apply_date),
+                    eligible_for_990ez_or_990n_all_3_years=not args.required_full_990,
+                    previously_auto_revoked=args.previously_revoked,
+                    eligible_for_form_1023_ez=not args.ineligible_1023ez,
+                    can_show_reasonable_cause_one_year=not args.no_reasonable_cause_1yr,
+                    can_show_reasonable_cause_all_three_years=args.reasonable_cause_all_3yrs,
+                )
+            )
+        elif args.command == "guides":
+            guides_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "guides_content.json")
+            with open(guides_path, "r", encoding="utf-8") as f:
+                guides_data = json.load(f)
+            items = list(guides_data.items())
+            if args.index is not None:
+                if not (1 <= args.index <= len(items)):
+                    parser.error(f"--index must be between 1 and {len(items)}")
+                title, paragraphs = items[args.index - 1]
+                result = {"index": args.index, "title": title, "paragraphs": paragraphs}
+            elif args.query:
+                needle = args.query.strip().lower()
+                matches = [
+                    {"index": idx, "title": title, "paragraphs": paragraphs}
+                    for idx, (title, paragraphs) in enumerate(items, start=1)
+                    if needle in (title + " " + " ".join(paragraphs)).lower()
+                ]
+                result = {"query": args.query, "match_count": len(matches), "matches": matches}
+            else:
+                result = {
+                    "total_guides": len(items),
+                    "guides": [{"index": idx, "title": title} for idx, (title, _) in enumerate(items, start=1)],
+                }
         else:
-            result = {
-                "total_guides": len(items),
-                "guides": [{"index": idx, "title": title} for idx, (title, _) in enumerate(items, start=1)],
-            }
-    else:
-        parser.print_help()
-        return 1
+            parser.print_help()
+            return 1
+    except (ValueError, OSError) as exc:
+        sys.stderr.write(f"Error: {exc}\n")
+        return 2
 
     print(json.dumps(result, indent=2))
     return 0

@@ -2,7 +2,9 @@
 Unit Test Suite for CivicCompass Core Compliance Calculators & Data Integrity.
 """
 
+import contextlib
 from datetime import date
+import io
 import json
 import os
 import unittest
@@ -78,6 +80,14 @@ class TestForm1023Eligibility(unittest.TestCase):
             Form1023Profile(formation_date=date(2025, 3, 10), submission_date=date(2027, 7, 1))
         )
         self.assertFalse(day_after["retroactive_exemption"]["within_27_month_window"])
+
+    def test_form_1023_rejects_negative_inputs(self):
+        with self.assertRaises(ValueError):
+            evaluate_1023_eligibility(Form1023Profile(total_assets_fair_market_value=-1.0))
+        with self.assertRaises(ValueError):
+            evaluate_1023_eligibility(Form1023Profile(gross_receipts_past_3_years=[-100.0]))
+        with self.assertRaises(ValueError):
+            evaluate_1023_eligibility(Form1023Profile(gross_receipts_projected_3_years=[-50.0]))
 
 
 class TestForm990Determiner(unittest.TestCase):
@@ -183,6 +193,15 @@ class TestPublicSupportScheduleA(unittest.TestCase):
         self.assertEqual(res["public_support_percentage"], 12.0)
         self.assertEqual(res["classification"], "FACTS_AND_CIRCUMSTANCES_10_TO_33_PCT")
 
+    def test_public_support_rejects_negative_inputs(self):
+        with self.assertRaises(ValueError):
+            calculate_public_support_schedule_a(five_year_gifts_grants_contributions=-100.0)
+        with self.assertRaises(ValueError):
+            calculate_public_support_schedule_a(
+                five_year_gifts_grants_contributions=100_000.0,
+                major_private_donor_5yr_totals=[-10.0],
+            )
+
 
 class TestUniformGuidance2024Revisions(unittest.TestCase):
     def test_2024_vs_legacy_thresholds(self):
@@ -268,12 +287,51 @@ class TestArticlesLinterAndDataIntegrity(unittest.TestCase):
         first_sentences = [v[0] for v in guides.values()]
         self.assertEqual(len(first_sentences), len(set(first_sentences)), "Duplicate guide openings found")
 
+    def _run_cli_json(self, argv):
+        out = io.StringIO()
+        err = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = cli_main(argv)
+        self.assertEqual(rc, 0, f"CLI failed for {argv}: {err.getvalue()}")
+        return json.loads(out.getvalue())
+
     def test_cli_entrypoints(self):
-        rc = cli_main(["lobbying", "--epe", "500000", "--direct", "20000", "--grassroots", "5000"])
-        self.assertEqual(rc, 0)
-        rc2 = cli_main(["lint-articles", "--sample"])
-        self.assertEqual(rc2, 0)
-        rc3 = cli_main([
+        elig = self._run_cli_json([
+            "eligibility",
+            "--receipts", "35000",
+            "--assets", "40000",
+            "--entity", "corporation",
+            "--formation-date", "2025-03-10",
+            "--submission-date", "2027-06-30",
+        ])
+        self.assertTrue(elig["eligible_for_1023_ez"])
+        self.assertEqual(elig["retroactive_exemption"]["retroactive_deadline"], "2027-06-30")
+
+        f990 = self._run_cli_json([
+            "form990", "--receipts", "100000", "--assets", "100000", "--church"
+        ])
+        self.assertIn("Exempt", f990["primary_form"])
+
+        lob = self._run_cli_json(["lobbying", "--epe", "500000", "--direct", "20000", "--grassroots", "5000"])
+        self.assertEqual(lob["lobbying_nontaxable_amount"], 100_000.0)
+
+        sup = self._run_cli_json(["support", "--gifts", "600000", "--investment", "25000", "--donors", "120000,80000"])
+        self.assertEqual(sup["classification"], "PUBLIC_CHARITY_33_PCT_SAFE_HARBOR")
+
+        ug = self._run_cli_json([
+            "uniform-guidance",
+            "--federal-expended", "850000",
+            "--direct", "500000",
+            "--equipment", "30000",
+            "--subawards", "80000,35000",
+            "--other-exclusions", "10000",
+        ])
+        self.assertEqual(ug["modified_total_direct_costs_mtdc"], 430_000.0)
+
+        lint = self._run_cli_json(["lint-articles", "--sample"])
+        self.assertTrue(lint["passes_organizational_test"])
+
+        rcpt = self._run_cli_json([
             "donor-receipt",
             "--org-name", "Civic Test Org",
             "--ein", "12-3456789",
@@ -281,19 +339,35 @@ class TestArticlesLinterAndDataIntegrity(unittest.TestCase):
             "--date", "2026-12-01",
             "--amount", "250",
         ])
-        self.assertEqual(rc3, 0)
-        rc4 = cli_main([
+        self.assertTrue(rcpt["cwa_required_170f8"])
+
+        rein = self._run_cli_json([
             "reinstatement",
             "--revocation-date", "2026-05-15",
             "--apply-date", "2026-11-01",
         ])
-        self.assertEqual(rc4, 0)
-        rc5 = cli_main(["guides", "--list"])
-        self.assertEqual(rc5, 0)
-        rc6 = cli_main(["guides", "--query", "UBIT"])
-        self.assertEqual(rc6, 0)
-        rc7 = cli_main(["guides", "--index", "1"])
-        self.assertEqual(rc7, 0)
+        self.assertEqual(rein["pathway_code"], "SECTION_4_STREAMLINED")
+
+        g_list = self._run_cli_json(["guides", "--list"])
+        self.assertEqual(g_list["total_guides"], 50)
+        g_q = self._run_cli_json(["guides", "--query", "UBIT"])
+        self.assertGreaterEqual(g_q["match_count"], 1)
+        g_i = self._run_cli_json(["guides", "--index", "1"])
+        self.assertEqual(g_i["index"], 1)
+
+    def test_cli_error_handling_returns_exit_code_2(self):
+        bad_cases = [
+            ["donor-receipt", "--org-name", "Test", "--ein", "12-3456789", "--donor", "A", "--date", "not-a-date", "--amount", "250"],
+            ["form990", "--receipts", "-100", "--assets", "100"],
+            ["support", "--gifts", "500000", "--donors", "abc,10000"],
+            ["lint-articles", "--file", "/nonexistent/path/articles.txt"],
+        ]
+        for argv in bad_cases:
+            err = io.StringIO()
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                rc = cli_main(argv)
+            self.assertEqual(rc, 2, f"Expected exit code 2 for {argv}, got {rc}")
+            self.assertTrue(err.getvalue().startswith("Error:"))
 
 
 class TestReinstatementAdvisor(unittest.TestCase):

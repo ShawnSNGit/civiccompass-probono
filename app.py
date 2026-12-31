@@ -147,6 +147,7 @@ if section == "1. Form 1023 vs. 1023-EZ Eligibility":
         m3.metric(
             "Elapsed Months Since Formation",
             f"{res['retroactive_exemption']['months_since_formation']} mos (Limit: 27 mos)",
+            delta=f"Deadline: {res['retroactive_exemption']['retroactive_deadline']}",
         )
 
     if res["eligible_for_1023_ez"]:
@@ -264,11 +265,23 @@ elif section == "3. Annual Form 990 & Filing Deadlines":
 
         st.markdown("---")
         k1, k2, k3 = st.columns(3)
+        orig_delta = (
+            "Weekend-adjusted (§ 7503)"
+            if res990["original_due_date_irc_7503_weekend_adjusted"] != res990["original_due_date"]
+            else None
+        )
+        ext_delta = (
+            "Weekend-adjusted (§ 7503)"
+            if res990["extended_due_date_irc_7503_weekend_adjusted"]
+            and res990["extended_due_date_irc_7503_weekend_adjusted"] != res990["extended_due_date_form_8868"]
+            else None
+        )
         k1.metric("Required Annual Return", res990["primary_form"])
-        k2.metric("Original Statutory Due Date", res990["original_due_date_irc_7503_weekend_adjusted"])
+        k2.metric("Original Statutory Due Date", res990["original_due_date_irc_7503_weekend_adjusted"], delta=orig_delta)
         k3.metric(
             "Form 8868 Extended Due Date",
             res990["extended_due_date_irc_7503_weekend_adjusted"] or "N/A (990-N not extendable)",
+            delta=ext_delta,
         )
 
         st.info(f"**Statutory Basis:** {res990['rationale']}")
