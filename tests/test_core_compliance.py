@@ -288,6 +288,12 @@ class TestArticlesLinterAndDataIntegrity(unittest.TestCase):
             "--apply-date", "2026-11-01",
         ])
         self.assertEqual(rc4, 0)
+        rc5 = cli_main(["guides", "--list"])
+        self.assertEqual(rc5, 0)
+        rc6 = cli_main(["guides", "--query", "UBIT"])
+        self.assertEqual(rc6, 0)
+        rc7 = cli_main(["guides", "--index", "1"])
+        self.assertEqual(rc7, 0)
 
 
 class TestReinstatementAdvisor(unittest.TestCase):

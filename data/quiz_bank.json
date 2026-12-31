@@ -298,5 +298,65 @@
       "50%"
     ],
     "ans": "25%"
+  },
+  {
+    "q": "Under 26 U.S.C. \u00a7 6714, what is the statutory IRS penalty imposed on a charity that fails to provide a required quid pro quo written disclosure statement under \u00a7 6115?",
+    "options": [
+      "$5 per contribution, capped at $1,000 per event",
+      "$10 per contribution, capped at $5,000 per fundraising event or mailing",
+      "$50 per contribution with no statutory cap",
+      "Automatic revocation of 501(c)(3) status after one missed gala"
+    ],
+    "ans": "$10 per contribution, capped at $5,000 per fundraising event or mailing"
+  },
+  {
+    "q": "Under 26 U.S.C. \u00a7 170(f)(11)(C), above what value threshold must a donor generally obtain a qualified appraisal and attach IRS Form 8283 (Section B) for a noncash charitable contribution (excluding publicly traded securities)?",
+    "options": [
+      "$250",
+      "$500",
+      "$2,500",
+      "$5,000"
+    ],
+    "ans": "$5,000"
+  },
+  {
+    "q": "Under IRS Publication 1771 and 26 U.S.C. \u00a7 170(f)(8)(B)(i), how should a 501(c)(3) charity acknowledge a noncash property donation (such as artwork or equipment) on its written receipt?",
+    "options": [
+      "Assign an estimated fair market value so the donor knows what to deduct",
+      "Describe the donated property in detail without assigning a dollar value",
+      "List the charity's internal resale budget target as the official tax basis",
+      "Decline to issue any written acknowledgment for noncash donations"
+    ],
+    "ans": "Describe the donated property in detail without assigning a dollar value"
+  },
+  {
+    "q": "Under IRS Revenue Procedure 2014-11, Section 4, within how many months of the later of the IRS Revocation Letter date or the date posted on the IRS Revocation List must an eligible small organization apply for Streamlined Retroactive Reinstatement?",
+    "options": [
+      "6 months",
+      "12 months",
+      "15 months",
+      "27 months"
+    ],
+    "ans": "15 months"
+  },
+  {
+    "q": "Under IRS Revenue Procedure 2014-11, Section 6 (more than 15 months after notice of automatic revocation), for how many of the three consecutive missed tax years must an organization establish reasonable cause to obtain retroactive reinstatement?",
+    "options": [
+      "None \u2014 streamlined attestation still applies",
+      "At least 1 of the 3 missed years",
+      "At least 2 of the 3 missed years",
+      "All 3 consecutive missed years"
+    ],
+    "ans": "All 3 consecutive missed years"
+  },
+  {
+    "q": "Under 26 U.S.C. \u00a7 7503, when a statutory IRS Form 990 filing deadline (such as May 15) falls on a Saturday, Sunday, or legal holiday, when is the return considered timely filed?",
+    "options": [
+      "The preceding Friday business day",
+      "The next succeeding day which is not a Saturday, Sunday, or legal holiday",
+      "Exactly 30 calendar days later",
+      "The last day of that calendar month"
+    ],
+    "ans": "The next succeeding day which is not a Saturday, Sunday, or legal holiday"
   }
 ]

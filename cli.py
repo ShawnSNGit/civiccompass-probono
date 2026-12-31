@@ -14,6 +14,7 @@ Usage examples:
 import argparse
 from datetime import date
 import json
+import os
 import sys
 from typing import List
 
@@ -120,6 +121,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_rein.add_argument("--no-reasonable-cause-1yr", action="store_true", help="Cannot establish reasonable cause for even 1 missed year")
     p_rein.add_argument("--reasonable-cause-all-3yrs", action="store_true", help="Can establish reasonable cause for all 3 missed years")
 
+    # 9. Offline 50-Guide Reference Library Search
+    p_guides = sub.add_parser("guides", help="List or search the 50-guide nonprofit statutory reference library")
+    p_guides.add_argument("--list", action="store_true", help="List all 50 guide titles with 1-based index numbers")
+    p_guides.add_argument("--query", type=str, default=None, help="Case-insensitive keyword filter across titles and body text")
+    p_guides.add_argument("--index", type=int, default=None, help="Retrieve a single guide by 1-based index (1-50)")
+
     return parser
 
 
@@ -214,6 +221,29 @@ def main(argv: List[str] = None) -> int:
                 can_show_reasonable_cause_all_three_years=args.reasonable_cause_all_3yrs,
             )
         )
+    elif args.command == "guides":
+        guides_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "guides_content.json")
+        with open(guides_path, "r", encoding="utf-8") as f:
+            guides_data = json.load(f)
+        items = list(guides_data.items())
+        if args.index is not None:
+            if not (1 <= args.index <= len(items)):
+                parser.error(f"--index must be between 1 and {len(items)}")
+            title, paragraphs = items[args.index - 1]
+            result = {"index": args.index, "title": title, "paragraphs": paragraphs}
+        elif args.query:
+            needle = args.query.strip().lower()
+            matches = [
+                {"index": idx, "title": title, "paragraphs": paragraphs}
+                for idx, (title, paragraphs) in enumerate(items, start=1)
+                if needle in (title + " " + " ".join(paragraphs)).lower()
+            ]
+            result = {"query": args.query, "match_count": len(matches), "matches": matches}
+        else:
+            result = {
+                "total_guides": len(items),
+                "guides": [{"index": idx, "title": title} for idx, (title, _) in enumerate(items, start=1)],
+            }
     else:
         parser.print_help()
         return 1
