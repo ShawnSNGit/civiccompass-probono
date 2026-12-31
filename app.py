@@ -16,6 +16,7 @@ from core.form1023_eligibility import Form1023Profile, evaluate_1023_eligibility
 from core.form990_determiner import Form990Input, determine_form990_requirement
 from core.lobbying_501h import calculate_501h_limits
 from core.public_support import calculate_public_support_schedule_a
+from core.reinstatement_advisor import ReinstatementInput, evaluate_reinstatement_pathway
 from core.uniform_guidance import GRANT_PROGRAMS, evaluate_uniform_guidance_award
 
 
@@ -208,67 +209,127 @@ elif section == "2. Articles of Incorporation Linter":
 
 
 # ---------------------------------------------------------------------------
-# SECTION 3: ANNUAL FORM 990 & DEADLINES
+# SECTION 3: ANNUAL FORM 990 & DEADLINES / REINSTATEMENT ADVISOR
 # ---------------------------------------------------------------------------
 elif section == "3. Annual Form 990 & Filing Deadlines":
-    st.subheader("Annual IRS Form 990 Series Determiner & Deadline Calculator")
-    st.write(
-        "Determines the required annual information return (`Form 990-N`, `Form 990-EZ`, `Form 990`, "
-        "`Form 990-PF`, and `Form 990-T` for Unrelated Business Income) and computes filing due dates under "
-        "26 C.F.R. § 1.6033-2(e)."
-    )
+    tab_990, tab_rein = st.tabs([
+        "Annual Form 990 & Deadlines",
+        "Rev. Proc. 2014-11 Reinstatement Advisor",
+    ])
 
-    c1, c2 = st.columns(2)
-    with c1:
-        gr_curr = st.number_input("Current Tax Year Gross Receipts ($)", min_value=0.0, value=85_000.0, step=5_000.0)
-        gr_avg = st.number_input("3-Year Average Annual Gross Receipts ($)", min_value=0.0, value=62_000.0, step=5_000.0)
-        assets_eoy = st.number_input("End-of-Year Total Assets ($)", min_value=0.0, value=140_000.0, step=10_000.0)
-        ubi_gross = st.number_input("Gross Unrelated Business Income (UBI) ($)", min_value=0.0, value=0.0, step=250.0)
-
-    with c2:
-        fye_month = st.selectbox(
-            "Fiscal Year-End Month",
-            options=list(range(1, 13)),
-            index=11,
-            format_func=lambda m: date(2026, m, 1).strftime("%B (%m)"),
+    with tab_990:
+        st.subheader("Annual IRS Form 990 Series Determiner & Deadline Calculator")
+        st.write(
+            "Determines the required annual information return (`Form 990-N`, `Form 990-EZ`, `Form 990`, "
+            "`Form 990-PF`, and `Form 990-T` for Unrelated Business Income) and computes filing due dates under "
+            "26 C.F.R. § 1.6033-2(e) (with 26 U.S.C. § 7503 weekend adjustment)."
         )
-        tax_yr = st.number_input("Tax Year", min_value=2020, max_value=2035, value=2026, step=1)
-        missed_yrs = st.number_input("Consecutive Prior Years Unfiled", min_value=0, max_value=5, value=0, step=1)
-        is_pf = st.checkbox("Classified as a Private Foundation (§ 509(a))")
-        is_sup = st.checkbox("Classified as a § 509(a)(3) Supporting Organization")
-        is_hosp = st.checkbox("Operates a Hospital Facility (Schedule H)")
-        is_daf_sponsor = st.checkbox("Sponsors Donor Advised Funds (§ 4966)")
 
-    res990 = determine_form990_requirement(
-        Form990Input(
-            is_private_foundation=is_pf,
-            maintains_donor_advised_funds=is_daf_sponsor,
-            operates_hospital_facility=is_hosp,
-            is_supporting_org_509a3=is_sup,
-            gross_receipts_current_year=gr_curr,
-            gross_receipts_3yr_average=gr_avg,
-            total_assets_end_of_year=assets_eoy,
-            unrelated_business_gross_income=ubi_gross,
-            fiscal_year_end_month=fye_month,
-            tax_year=int(tax_yr),
-            consecutive_missed_years=int(missed_yrs),
+        c1, c2 = st.columns(2)
+        with c1:
+            gr_curr = st.number_input("Current Tax Year Gross Receipts ($)", min_value=0.0, value=85_000.0, step=5_000.0)
+            gr_avg = st.number_input("3-Year Average Annual Gross Receipts ($)", min_value=0.0, value=62_000.0, step=5_000.0)
+            assets_eoy = st.number_input("End-of-Year Total Assets ($)", min_value=0.0, value=140_000.0, step=10_000.0)
+            ubi_gross = st.number_input("Gross Unrelated Business Income (UBI) ($)", min_value=0.0, value=0.0, step=250.0)
+
+        with c2:
+            fye_month = st.selectbox(
+                "Fiscal Year-End Month",
+                options=list(range(1, 13)),
+                index=11,
+                format_func=lambda m: date(2026, m, 1).strftime("%B (%m)"),
+            )
+            tax_yr = st.number_input("Tax Year", min_value=2020, max_value=2035, value=2026, step=1)
+            missed_yrs = st.number_input("Consecutive Prior Years Unfiled", min_value=0, max_value=5, value=0, step=1)
+            is_pf = st.checkbox("Classified as a Private Foundation (§ 509(a))")
+            is_sup = st.checkbox("Classified as a § 509(a)(3) Supporting Organization")
+            is_hosp = st.checkbox("Operates a Hospital Facility (Schedule H)")
+            is_daf_sponsor = st.checkbox("Sponsors Donor Advised Funds (§ 4966)")
+
+        res990 = determine_form990_requirement(
+            Form990Input(
+                is_private_foundation=is_pf,
+                maintains_donor_advised_funds=is_daf_sponsor,
+                operates_hospital_facility=is_hosp,
+                is_supporting_org_509a3=is_sup,
+                gross_receipts_current_year=gr_curr,
+                gross_receipts_3yr_average=gr_avg,
+                total_assets_end_of_year=assets_eoy,
+                unrelated_business_gross_income=ubi_gross,
+                fiscal_year_end_month=fye_month,
+                tax_year=int(tax_yr),
+                consecutive_missed_years=int(missed_yrs),
+            )
         )
-    )
 
-    st.markdown("---")
-    k1, k2, k3 = st.columns(3)
-    k1.metric("Required Annual Return", res990["primary_form"])
-    k2.metric("Original Statutory Due Date", res990["original_due_date"])
-    k3.metric(
-        "Form 8868 Extended Due Date",
-        res990["extended_due_date_form_8868"] or "N/A (990-N not extendable)",
-    )
+        st.markdown("---")
+        k1, k2, k3 = st.columns(3)
+        k1.metric("Required Annual Return", res990["primary_form"])
+        k2.metric("Original Statutory Due Date", res990["original_due_date_irc_7503_weekend_adjusted"])
+        k3.metric(
+            "Form 8868 Extended Due Date",
+            res990["extended_due_date_irc_7503_weekend_adjusted"] or "N/A (990-N not extendable)",
+        )
 
-    st.info(f"**Statutory Basis:** {res990['rationale']}")
-    for filing in res990["additional_filings"]:
-        st.warning(filing)
-    for note in res990["notes"]:
-        st.error(note) if res990["revocation_risk_level"] in ("CRITICAL", "REVOKED") else st.warning(note)
+        st.info(f"**Statutory Basis:** {res990['rationale']}")
+        for filing in res990["additional_filings"]:
+            st.warning(filing)
+        for note in res990["notes"]:
+            st.error(note) if res990["revocation_risk_level"] in ("CRITICAL", "REVOKED") else st.warning(note)
+
+    with tab_rein:
+        st.subheader("IRS Rev. Proc. 2014-11 Automatic Revocation Reinstatement Advisor")
+        st.write(
+            "Determines the applicable reinstatement pathway (Sections 4, 5, 6, or 7 of IRS Rev. Proc. 2014-11) "
+            "after automatic revocation under **26 U.S.C. § 6033(j)** for three consecutive missed annual filings."
+        )
+        ra1, ra2 = st.columns(2)
+        with ra1:
+            rev_letter_dt = st.date_input("IRS Revocation Letter Date (CP 120A)", value=date(2026, 5, 15))
+            use_list_dt = st.checkbox("Include IRS Revocation List Posting Date", value=False)
+            rev_list_dt = (
+                st.date_input("IRS Revocation List Post Date", value=date(2026, 6, 1))
+                if use_list_dt
+                else None
+            )
+            planned_apply_dt = st.date_input("Planned Pay.gov Application Date", value=date(2026, 12, 31))
+        with ra2:
+            elig_ez_n = st.checkbox("Eligible for Form 990-EZ or 990-N in all 3 missed years", value=True)
+            prev_rev = st.checkbox("Previously automatically revoked under § 6033(j)", value=False)
+            elig_1023ez = st.checkbox("Currently eligible to file Form 1023-EZ", value=True)
+            rc_1yr = st.checkbox("Can show reasonable cause for at least 1 missed year", value=True)
+            rc_3yr = st.checkbox("Can show reasonable cause for ALL 3 missed years", value=False)
+
+        rein = evaluate_reinstatement_pathway(
+            ReinstatementInput(
+                revocation_letter_date=rev_letter_dt,
+                revocation_list_post_date=rev_list_dt,
+                planned_application_date=planned_apply_dt,
+                eligible_for_990ez_or_990n_all_3_years=elig_ez_n,
+                previously_auto_revoked=prev_rev,
+                eligible_for_form_1023_ez=elig_1023ez,
+                can_show_reasonable_cause_one_year=rc_1yr,
+                can_show_reasonable_cause_all_three_years=rc_3yr,
+            )
+        )
+
+        st.markdown("---")
+        rm1, rm2, rm3 = st.columns(3)
+        rm1.metric("Recommended Form", rein["recommended_form"])
+        rm2.metric("Pay.gov User Fee", f"${rein['irs_user_fee_usd']}")
+        rm3.metric("15-Month Window Deadline", rein["fifteen_month_deadline"])
+
+        if rein["retroactive_to_revocation_date"]:
+            st.success(f"**{rein['pathway_name']}** — Eligible for retroactive reinstatement.")
+        else:
+            st.warning(f"**{rein['pathway_name']}** — Prospective reinstatement only.")
+
+        for w in rein["warnings"]:
+            st.error(w)
+
+        st.markdown("**Required Action Steps**")
+        for step in rein["required_action_steps"]:
+            st.markdown(f"- {step}")
 
 
 # ---------------------------------------------------------------------------

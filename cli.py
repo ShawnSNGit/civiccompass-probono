@@ -23,6 +23,7 @@ from core.form1023_eligibility import Form1023Profile, evaluate_1023_eligibility
 from core.form990_determiner import Form990Input, determine_form990_requirement
 from core.lobbying_501h import calculate_501h_limits
 from core.public_support import calculate_public_support_schedule_a
+from core.reinstatement_advisor import ReinstatementInput, evaluate_reinstatement_pathway
 from core.uniform_guidance import evaluate_uniform_guidance_award
 
 
@@ -108,6 +109,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_rcpt.add_argument("--donor-est-value", type=float, default=0.0, help="Donor-estimated noncash value ($) for IRS threshold checks only")
     p_rcpt.add_argument("--intangible-religious", action="store_true", help="Only intangible religious benefits were provided")
 
+    # 8. Rev. Proc. 2014-11 Automatic Revocation Reinstatement Advisor
+    p_rein = sub.add_parser("reinstatement", help="Evaluate IRS Rev. Proc. 2014-11 reinstatement pathways")
+    p_rein.add_argument("--revocation-date", type=str, required=True, help="Date on IRS Revocation Letter (YYYY-MM-DD)")
+    p_rein.add_argument("--list-date", type=str, default=None, help="Date posted on IRS Revocation List (YYYY-MM-DD)")
+    p_rein.add_argument("--apply-date", type=str, default="2026-12-31", help="Planned Pay.gov application date (YYYY-MM-DD)")
+    p_rein.add_argument("--required-full-990", action="store_true", help="Required full Form 990 in at least one of the 3 missed years")
+    p_rein.add_argument("--previously-revoked", action="store_true", help="Previously automatically revoked under IRC 6033(j)")
+    p_rein.add_argument("--ineligible-1023ez", action="store_true", help="Ineligible to file Form 1023-EZ")
+    p_rein.add_argument("--no-reasonable-cause-1yr", action="store_true", help="Cannot establish reasonable cause for even 1 missed year")
+    p_rein.add_argument("--reasonable-cause-all-3yrs", action="store_true", help="Can establish reasonable cause for all 3 missed years")
+
     return parser
 
 
@@ -187,6 +199,19 @@ def main(argv: List[str] = None) -> int:
                 noncash_property_description=args.property_desc,
                 donor_estimated_noncash_value=args.donor_est_value,
                 is_intangible_religious_benefit_only=args.intangible_religious,
+            )
+        )
+    elif args.command == "reinstatement":
+        result = evaluate_reinstatement_pathway(
+            ReinstatementInput(
+                revocation_letter_date=date.fromisoformat(args.revocation_date),
+                revocation_list_post_date=date.fromisoformat(args.list_date) if args.list_date else None,
+                planned_application_date=date.fromisoformat(args.apply_date),
+                eligible_for_990ez_or_990n_all_3_years=not args.required_full_990,
+                previously_auto_revoked=args.previously_revoked,
+                eligible_for_form_1023_ez=not args.ineligible_1023ez,
+                can_show_reasonable_cause_one_year=not args.no_reasonable_cause_1yr,
+                can_show_reasonable_cause_all_three_years=args.reasonable_cause_all_3yrs,
             )
         )
     else:

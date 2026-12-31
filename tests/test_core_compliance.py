@@ -14,6 +14,7 @@ from core.form1023_eligibility import Form1023Profile, evaluate_1023_eligibility
 from core.form990_determiner import Form990Input, determine_form990_requirement
 from core.lobbying_501h import calculate_501h_limits, compute_lobbying_nontaxable_amount
 from core.public_support import calculate_public_support_schedule_a
+from core.reinstatement_advisor import ReinstatementInput, evaluate_reinstatement_pathway
 from core.uniform_guidance import evaluate_uniform_guidance_award, GRANT_PROGRAMS
 
 
@@ -281,6 +282,74 @@ class TestArticlesLinterAndDataIntegrity(unittest.TestCase):
             "--amount", "250",
         ])
         self.assertEqual(rc3, 0)
+        rc4 = cli_main([
+            "reinstatement",
+            "--revocation-date", "2026-05-15",
+            "--apply-date", "2026-11-01",
+        ])
+        self.assertEqual(rc4, 0)
+
+
+class TestReinstatementAdvisor(unittest.TestCase):
+    def test_section_4_streamlined_within_15_months(self):
+        res = evaluate_reinstatement_pathway(
+            ReinstatementInput(
+                revocation_letter_date=date(2026, 5, 15),
+                planned_application_date=date(2027, 8, 15),
+                eligible_for_990ez_or_990n_all_3_years=True,
+                previously_auto_revoked=False,
+                eligible_for_form_1023_ez=True,
+            )
+        )
+        self.assertEqual(res["pathway_code"], "SECTION_4_STREAMLINED")
+        self.assertEqual(res["fifteen_month_deadline"], "2027-08-15")
+        self.assertTrue(res["retroactive_to_revocation_date"])
+        self.assertEqual(res["irs_user_fee_usd"], 275)
+        self.assertFalse(res["requires_delinquent_returns"])
+
+    def test_section_5_retroactive_within_15_months(self):
+        res = evaluate_reinstatement_pathway(
+            ReinstatementInput(
+                revocation_letter_date=date(2026, 5, 15),
+                revocation_list_post_date=date(2026, 6, 1),
+                planned_application_date=date(2027, 8, 25),  # After letter +15mo, before list +15mo (2027-09-01)
+                eligible_for_990ez_or_990n_all_3_years=False,
+                can_show_reasonable_cause_one_year=True,
+            )
+        )
+        self.assertEqual(res["pathway_code"], "SECTION_5_RETROACTIVE_15MO")
+        self.assertEqual(res["reference_date"], "2026-06-01")
+        self.assertEqual(res["fifteen_month_deadline"], "2027-09-01")
+        self.assertEqual(res["recommended_form"], "Form 1023 (Full Application)")
+        self.assertTrue(res["requires_reasonable_cause_statement"])
+        self.assertTrue(res["requires_delinquent_returns"])
+
+    def test_section_6_retroactive_after_15_months(self):
+        res = evaluate_reinstatement_pathway(
+            ReinstatementInput(
+                revocation_letter_date=date(2024, 1, 15),
+                planned_application_date=date(2026, 12, 1),
+                can_show_reasonable_cause_all_three_years=True,
+            )
+        )
+        self.assertEqual(res["pathway_code"], "SECTION_6_RETROACTIVE_POST_15MO")
+        self.assertFalse(res["within_15_months"])
+        self.assertTrue(res["retroactive_to_revocation_date"])
+        self.assertEqual(res["irs_user_fee_usd"], 600)
+
+    def test_section_7_postmark_date_fallback(self):
+        res = evaluate_reinstatement_pathway(
+            ReinstatementInput(
+                revocation_letter_date=date(2024, 1, 15),
+                planned_application_date=date(2026, 12, 1),
+                can_show_reasonable_cause_all_three_years=False,
+                eligible_for_form_1023_ez=True,
+            )
+        )
+        self.assertEqual(res["pathway_code"], "SECTION_7_POSTMARK_DATE")
+        self.assertFalse(res["retroactive_to_revocation_date"])
+        self.assertEqual(res["recommended_form"], "Form 1023-EZ")
+        self.assertTrue(any("Gap Period" in w for w in res["warnings"]))
 
 
 class TestDonorReceipts(unittest.TestCase):

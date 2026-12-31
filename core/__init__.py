@@ -32,6 +32,10 @@ from core.donor_receipts import (
     DonorReceiptInput,
     generate_donor_acknowledgment,
 )
+from core.reinstatement_advisor import (
+    ReinstatementInput,
+    evaluate_reinstatement_pathway,
+)
 
 __all__ = [
     "Form1023Profile",
@@ -45,4 +49,6 @@ __all__ = [
     "lint_articles_of_incorporation",
     "DonorReceiptInput",
     "generate_donor_acknowledgment",
+    "ReinstatementInput",
+    "evaluate_reinstatement_pathway",
 ]
