@@ -131,6 +131,7 @@ def evaluate_uniform_guidance_award(
     subaward_amounts: List[float] = None,
     apply_2024_revisions: bool = True,
     negotiated_indirect_rate: float = None,
+    other_mtdc_exclusions: float = 0.0,
 ) -> Dict[str, object]:
     """
     Calculate Single Audit applicability, Modified Total Direct Costs (MTDC),
@@ -143,6 +144,17 @@ def evaluate_uniform_guidance_award(
     """
     if subaward_amounts is None:
         subaward_amounts = []
+
+    if (
+        total_federal_expenditures_fy < 0
+        or direct_costs_total < 0
+        or equipment_capital_expenditures < 0
+        or other_mtdc_exclusions < 0
+        or any(float(x) < 0 for x in subaward_amounts)
+    ):
+        raise ValueError("Federal grant monetary inputs cannot be negative")
+    if negotiated_indirect_rate is not None and negotiated_indirect_rate < 0:
+        raise ValueError("negotiated_indirect_rate cannot be negative")
 
     single_audit_limit = SINGLE_AUDIT_THRESHOLD_CURRENT if apply_2024_revisions else SINGLE_AUDIT_THRESHOLD_LEGACY
     de_minimis_rate = DE_MINIMIS_RATE_CURRENT if apply_2024_revisions else DE_MINIMIS_RATE_LEGACY
@@ -157,7 +169,10 @@ def evaluate_uniform_guidance_award(
 
     mtdc_base = max(
         0.0,
-        float(direct_costs_total) - float(equipment_capital_expenditures) - subawards_excluded_from_mtdc,
+        float(direct_costs_total)
+        - float(equipment_capital_expenditures)
+        - subawards_excluded_from_mtdc
+        - float(other_mtdc_exclusions),
     )
 
     effective_indirect_rate = (
@@ -175,6 +190,7 @@ def evaluate_uniform_guidance_award(
         "direct_costs_total": round(float(direct_costs_total), 2),
         "excluded_equipment_and_capital": round(float(equipment_capital_expenditures), 2),
         "excluded_subaward_excess": round(subawards_excluded_from_mtdc, 2),
+        "excluded_other_mtdc_costs": round(float(other_mtdc_exclusions), 2),
         "modified_total_direct_costs_mtdc": round(mtdc_base, 2),
         "applied_indirect_rate": round(effective_indirect_rate, 4),
         "indirect_cost_recovery_usd": indirect_cost_recovery,

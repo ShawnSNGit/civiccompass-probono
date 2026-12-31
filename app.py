@@ -400,6 +400,12 @@ elif section == "5. Federal Grant Audits (2 CFR Part 200)":
             "Individual Subaward Amounts Included in Direct Costs (comma-separated $)",
             value="80000, 35000",
         )
+        other_exclusions = st.number_input(
+            "Other 2 CFR § 200.1 MTDC Exclusions (Rent, Participant Support, Scholarships) ($)",
+            min_value=0.0,
+            value=0.0,
+            step=2_500.0,
+        )
 
     sub_list = []
     for tok in subawards_str.split(","):
@@ -416,6 +422,7 @@ elif section == "5. Federal Grant Audits (2 CFR Part 200)":
         equipment_capital_expenditures=equip_cap,
         subaward_amounts=sub_list,
         apply_2024_revisions=use_2024,
+        other_mtdc_exclusions=other_exclusions,
     )
 
     u1, u2, u3, u4 = st.columns(4)

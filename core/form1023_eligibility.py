@@ -12,6 +12,7 @@ Statutory & Regulatory References:
 - Rev. Proc. 2024-5, § 6.05 (Form 1023-EZ eligibility & disqualifiers)
 """
 
+import calendar
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Dict, List, Optional
@@ -60,6 +61,20 @@ def _months_between(start: date, end: date) -> int:
     if end.day < start.day:
         months -= 1
     return max(0, months)
+
+
+def _twenty_seven_month_deadline(formation_date: date) -> date:
+    """
+    Compute the last day of the 27th calendar month after the month of legal
+    formation under 26 C.F.R. § 1.508-1(a)(2)(i) and § 301.9100-2(a)(2)(iv).
+    """
+    total_months = (
+        formation_date.year * 12 + (formation_date.month - 1)
+    ) + RETROACTIVE_FILING_MONTHS
+    target_year = total_months // 12
+    target_month = (total_months % 12) + 1
+    last_day = calendar.monthrange(target_year, target_month)[1]
+    return date(target_year, target_month, last_day)
 
 
 def evaluate_1023_eligibility(profile: Form1023Profile) -> Dict[str, object]:
@@ -132,7 +147,7 @@ def evaluate_1023_eligibility(profile: Form1023Profile) -> Dict[str, object]:
         )
 
     # 5. Statutory activity/classification disqualifiers
-    if profile.is_Successor if hasattr(profile, "is_Successor") else profile.is_successor_to_for_profit:
+    if profile.is_successor_to_for_profit:
         disqualifiers.append({
             "rule": "Form 1023-EZ Eligibility Worksheet Q6–Q7 (For-Profit Successor)",
             "reason": "Successors to for-profit entities must file full Form 1023 so the IRS can review asset transfer valuation and private benefit safeguards.",
@@ -169,7 +184,7 @@ def evaluate_1023_eligibility(profile: Form1023Profile) -> Dict[str, object]:
     if profile.is_credit_counseling_org:
         disqualifiers.append({
             "rule": "Form 1023-EZ Eligibility Worksheet Q16 (26 U.S.C. § 501(q))",
-            "reason": " Organizations providing credit counseling or debt management services as a substantial activity must file full Form 1023.",
+            "reason": "Organizations providing credit counseling or debt management services as a substantial activity must file full Form 1023.",
         })
 
     if profile.maintains_donor_advised_funds:
@@ -194,16 +209,20 @@ def evaluate_1023_eligibility(profile: Form1023Profile) -> Dict[str, object]:
     retroactive_status = None
     if profile.formation_date and profile.submission_date:
         months_elapsed = _months_between(profile.formation_date, profile.submission_date)
-        within_27_months = months_elapsed <= RETROACTIVE_FILING_MONTHS
+        retroactive_deadline = _twenty_seven_month_deadline(profile.formation_date)
+        within_27_months = profile.submission_date <= retroactive_deadline
         retroactive_status = {
             "months_since_formation": months_elapsed,
+            "retroactive_deadline": retroactive_deadline.isoformat(),
             "within_27_month_window": within_27_months,
             "effective_date_rule": (
-                "Timely under 26 U.S.C. § 508(a) and Rev. Proc. 92-85: tax-exempt status will be retroactive "
+                "Timely under 26 U.S.C. § 508(a) and 26 C.F.R. § 1.508-1(a)(2)(i) "
+                f"(deadline: {retroactive_deadline.isoformat()}): tax-exempt status will be retroactive "
                 f"to the legal formation date ({profile.formation_date.isoformat()})."
                 if within_27_months
                 else (
-                    f"Filed {months_elapsed} months after formation (exceeds the 27-month window under 26 U.S.C. § 508(a)). "
+                    f"Filed {months_elapsed} months after formation (after the 27-month deadline of "
+                    f"{retroactive_deadline.isoformat()} under 26 U.S.C. § 508(a)). "
                     "Unless Schedule E reasonable-cause relief applies on full Form 1023, tax-exempt status is effective "
                     f"only as of the Pay.gov submission date ({profile.submission_date.isoformat()})."
                 )

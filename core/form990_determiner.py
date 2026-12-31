@@ -15,7 +15,7 @@ Statutory & Regulatory References:
 """
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from typing import Dict, List
 
 
@@ -51,15 +51,38 @@ def _add_months_15th(year: int, month: int, months_to_add: int) -> date:
     return date(target_year, target_month, 15)
 
 
+def _adjust_weekend_irc_7503(d: date) -> date:
+    """
+    Shift Saturday (+2 days) or Sunday (+1 day) filing deadlines to the next
+    Monday under 26 U.S.C. § 7503 (Time for performance of acts where last day
+    falls on Saturday, Sunday, or legal holiday).
+    """
+    if d.weekday() == 5:
+        return d + timedelta(days=2)
+    if d.weekday() == 6:
+        return d + timedelta(days=1)
+    return d
+
+
 def determine_form990_requirement(params: Form990Input) -> Dict[str, object]:
     """
     Determine required annual IRS return(s), deadlines, and statutory alerts.
     """
     if not (1 <= params.fiscal_year_end_month <= 12):
         raise ValueError("fiscal_year_end_month must be between 1 and 12")
+    if (
+        params.gross_receipts_current_year < 0
+        or params.gross_receipts_3yr_average < 0
+        or params.total_assets_end_of_year < 0
+        or params.unrelated_business_gross_income < 0
+        or params.consecutive_missed_years < 0
+    ):
+        raise ValueError("Financial amounts and consecutive_missed_years cannot be negative")
 
     original_due = _add_months_15th(params.tax_year, params.fiscal_year_end_month, 5)
     extended_due = _add_months_15th(params.tax_year, params.fiscal_year_end_month, 11)
+    original_due_adj = _adjust_weekend_irc_7503(original_due)
+    extended_due_adj = _adjust_weekend_irc_7503(extended_due)
 
     additional_filings: List[str] = []
     notes: List[str] = []
@@ -166,15 +189,24 @@ def determine_form990_requirement(params: Form990Input) -> Dict[str, object]:
         "Exempt from Annual Form 990 Series (26 U.S.C. § 6033(a)(3)(A)(i))",
     )
 
+    if original_due_adj != original_due or (can_extend_with_8868 and extended_due_adj != extended_due):
+        notes.append(
+            "Weekend Deadline Adjustment (26 U.S.C. § 7503): When a statutory due date falls on a "
+            "Saturday or Sunday, the filing deadline shifts to the next succeeding Monday. Federal "
+            "and District of Columbia legal holidays may also shift the due date to the next business day."
+        )
+
     return {
         "primary_form": primary_form,
         "rationale": rationale,
         "requires_form_990t": requires_990t,
         "additional_filings": additional_filings,
         "original_due_date": original_due.isoformat(),
+        "original_due_date_irc_7503_weekend_adjusted": original_due_adj.isoformat(),
         "extended_due_date_form_8868": extended_due.isoformat() if can_extend_with_8868 else None,
+        "extended_due_date_irc_7503_weekend_adjusted": extended_due_adj.isoformat() if can_extend_with_8868 else None,
         "form_8868_available": can_extend_with_8868,
         "revocation_risk_level": revocation_risk,
         "notes": notes,
-        "authority": "26 U.S.C. §§ 6033(a), 6033(i), 6033(j), 6012(a)(2); 26 C.F.R. § 1.6033-2(e); Rev. Proc. 2011-15",
+        "authority": "26 U.S.C. §§ 6033(a), 6033(i), 6033(j), 6012(a)(2), 7503; 26 C.F.R. § 1.6033-2(e); Rev. Proc. 2011-15",
     }

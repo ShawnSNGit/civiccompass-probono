@@ -84,6 +84,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ug.add_argument("--direct", type=float, required=True, help="Award total direct costs ($)")
     p_ug.add_argument("--equipment", type=float, default=0.0, help="Equipment and capital expenditures ($)")
     p_ug.add_argument("--subawards", type=str, default="", help="Comma-separated individual subaward amounts ($)")
+    p_ug.add_argument("--other-exclusions", type=float, default=0.0, help="Other 2 CFR 200.1 MTDC exclusions (rent, participant support, scholarships) ($)")
     p_ug.add_argument("--legacy-pre-2024", action="store_true", help="Use pre-Oct 2024 thresholds ($750k / 10% / $25k)")
 
     # 6. Articles of Incorporation Linter
@@ -145,6 +146,7 @@ def main(argv: List[str] = None) -> int:
             equipment_capital_expenditures=args.equipment,
             subaward_amounts=_parse_csv_floats(args.subawards),
             apply_2024_revisions=not args.legacy_pre_2024,
+            other_mtdc_exclusions=args.other_exclusions,
         )
     elif args.command == "lint-articles":
         if args.sample:

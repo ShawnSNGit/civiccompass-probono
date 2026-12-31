@@ -61,7 +61,21 @@ class TestForm1023Eligibility(unittest.TestCase):
         )
         res = evaluate_1023_eligibility(profile)
         self.assertFalse(res["retroactive_exemption"]["within_27_month_window"])
+        self.assertEqual(res["retroactive_exemption"]["retroactive_deadline"], "2025-04-30")
         self.assertGreater(res["retroactive_exemption"]["months_since_formation"], 27)
+
+    def test_27_month_end_of_month_deadline_boundary(self):
+        # Formed March 10, 2025 -> 27th month after March 2025 is June 2027 -> June 30, 2027
+        on_deadline = evaluate_1023_eligibility(
+            Form1023Profile(formation_date=date(2025, 3, 10), submission_date=date(2027, 6, 30))
+        )
+        self.assertTrue(on_deadline["retroactive_exemption"]["within_27_month_window"])
+        self.assertEqual(on_deadline["retroactive_exemption"]["retroactive_deadline"], "2027-06-30")
+
+        day_after = evaluate_1023_eligibility(
+            Form1023Profile(formation_date=date(2025, 3, 10), submission_date=date(2027, 7, 1))
+        )
+        self.assertFalse(day_after["retroactive_exemption"]["within_27_month_window"])
 
 
 class TestForm990Determiner(unittest.TestCase):
@@ -77,7 +91,14 @@ class TestForm990Determiner(unittest.TestCase):
         )
         self.assertEqual(res["primary_form"], "Form 990-N (e-Postcard)")
         self.assertEqual(res["original_due_date"], "2027-05-15")
+        # 2027-05-15 is a Saturday -> shifts to Monday 2027-05-17 under 26 U.S.C. § 7503
+        self.assertEqual(res["original_due_date_irc_7503_weekend_adjusted"], "2027-05-17")
         self.assertFalse(res["form_8868_available"])
+        self.assertIsNone(res["extended_due_date_irc_7503_weekend_adjusted"])
+
+    def test_form_990_rejects_negative_inputs(self):
+        with self.assertRaises(ValueError):
+            determine_form990_requirement(Form990Input(gross_receipts_current_year=-100.0))
 
     def test_form_990ez_and_990t_trigger(self):
         res = determine_form990_requirement(
@@ -190,6 +211,26 @@ class TestUniformGuidance2024Revisions(unittest.TestCase):
         self.assertEqual(res_legacy["modified_total_direct_costs_mtdc"], 405_000.0)
         # 10% legacy de minimis on $405,000 = $40,500
         self.assertEqual(res_legacy["indirect_cost_recovery_usd"], 40_500.0)
+
+    def test_other_mtdc_exclusions(self):
+        # Direct costs $500k - $30k equipment - $30k subaward excess - $40k rent/participant support = $400k MTDC
+        res = evaluate_uniform_guidance_award(
+            total_federal_expenditures_fy=500_000,
+            direct_costs_total=500_000,
+            equipment_capital_expenditures=30_000,
+            subaward_amounts=[80_000],
+            apply_2024_revisions=True,
+            other_mtdc_exclusions=40_000,
+        )
+        self.assertEqual(res["excluded_other_mtdc_costs"], 40_000.0)
+        self.assertEqual(res["modified_total_direct_costs_mtdc"], 400_000.0)
+        self.assertEqual(res["indirect_cost_recovery_usd"], 60_000.0)
+        with self.assertRaises(ValueError):
+            evaluate_uniform_guidance_award(
+                total_federal_expenditures_fy=100_000,
+                direct_costs_total=100_000,
+                other_mtdc_exclusions=-500,
+            )
 
 
 class TestArticlesLinterAndDataIntegrity(unittest.TestCase):
