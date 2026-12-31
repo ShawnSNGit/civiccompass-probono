@@ -28,6 +28,10 @@ from core.uniform_guidance import (
 from core.articles_linter import (
     lint_articles_of_incorporation,
 )
+from core.donor_receipts import (
+    DonorReceiptInput,
+    generate_donor_acknowledgment,
+)
 
 __all__ = [
     "Form1023Profile",
@@ -39,4 +43,6 @@ __all__ = [
     "evaluate_uniform_guidance_award",
     "GRANT_PROGRAMS",
     "lint_articles_of_incorporation",
+    "DonorReceiptInput",
+    "generate_donor_acknowledgment",
 ]

@@ -9,6 +9,7 @@ import unittest
 
 from cli import main as cli_main
 from core.articles_linter import lint_articles_of_incorporation, SAFE_HARBOR_CLAUSES
+from core.donor_receipts import DonorReceiptInput, generate_donor_acknowledgment
 from core.form1023_eligibility import Form1023Profile, evaluate_1023_eligibility
 from core.form990_determiner import Form990Input, determine_form990_requirement
 from core.lobbying_501h import calculate_501h_limits, compute_lobbying_nontaxable_amount
@@ -271,6 +272,72 @@ class TestArticlesLinterAndDataIntegrity(unittest.TestCase):
         self.assertEqual(rc, 0)
         rc2 = cli_main(["lint-articles", "--sample"])
         self.assertEqual(rc2, 0)
+        rc3 = cli_main([
+            "donor-receipt",
+            "--org-name", "Civic Test Org",
+            "--ein", "12-3456789",
+            "--donor", "Alex Smith",
+            "--date", "2026-12-01",
+            "--amount", "250",
+        ])
+        self.assertEqual(rc3, 0)
+
+
+class TestDonorReceipts(unittest.TestCase):
+    def test_cash_gift_250_no_goods(self):
+        res = generate_donor_acknowledgment(
+            DonorReceiptInput(
+                organization_name="Neighborhood Legal Aid",
+                organization_ein="12-3456789",
+                donor_name="Pat Lee",
+                contribution_date=date(2026, 11, 15),
+                contribution_type="cash",
+                cash_amount=250.0,
+            )
+        )
+        self.assertTrue(res["cwa_required_170f8"])
+        self.assertFalse(res["quid_pro_quo_disclosure_required_6115"])
+        self.assertEqual(res["deductible_amount_usd"], 250.0)
+        self.assertIn("No goods or services were provided", res["receipt_text"])
+
+    def test_quid_pro_quo_gala_ticket(self):
+        res = generate_donor_acknowledgment(
+            DonorReceiptInput(
+                organization_name="Neighborhood Legal Aid",
+                organization_ein="12-3456789",
+                donor_name="Sam Patel",
+                contribution_date=date(2026, 10, 20),
+                contribution_type="cash",
+                cash_amount=150.0,
+                fmv_goods_or_services_provided=60.0,
+                goods_or_services_description="Annual benefit dinner",
+            )
+        )
+        self.assertFalse(res["cwa_required_170f8"])
+        self.assertTrue(res["quid_pro_quo_disclosure_required_6115"])
+        self.assertEqual(res["deductible_amount_usd"], 90.0)
+        self.assertIn("$90.00", res["receipt_text"])
+        self.assertTrue(any("6714" in a for a in res["compliance_alerts"]))
+
+    def test_noncash_over_5000_omits_dollar_value_and_alerts(self):
+        res = generate_donor_acknowledgment(
+            DonorReceiptInput(
+                organization_name="Community Arts Center",
+                organization_ein="98-7654321",
+                donor_name="Taylor Kim",
+                contribution_date=date(2026, 9, 10),
+                contribution_type="noncash",
+                noncash_property_description="One grand piano, Model B, serial #12345",
+                donor_estimated_noncash_value=12_000.0,
+            )
+        )
+        self.assertTrue(res["cwa_required_170f8"])
+        self.assertFalse(res["quid_pro_quo_disclosure_required_6115"])
+        self.assertIsNone(res["deductible_amount_usd"])
+        self.assertNotIn("12,000", res["receipt_text"])
+        self.assertIn("Model B", res["receipt_text"])
+        self.assertTrue(any("Form 8283" in a for a in res["compliance_alerts"]))
+        self.assertTrue(any("Qualified Appraisal" in a for a in res["compliance_alerts"]))
 
 
 if __name__ == "__main__":

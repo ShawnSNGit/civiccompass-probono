@@ -11,6 +11,7 @@ import os
 import streamlit as st
 
 from core.articles_linter import lint_articles_of_incorporation, SAFE_HARBOR_CLAUSES
+from core.donor_receipts import DonorReceiptInput, generate_donor_acknowledgment
 from core.form1023_eligibility import Form1023Profile, evaluate_1023_eligibility
 from core.form990_determiner import Form990Input, determine_form990_requirement
 from core.lobbying_501h import calculate_501h_limits
@@ -48,8 +49,9 @@ SECTIONS = [
     "3. Annual Form 990 & Filing Deadlines",
     "4. IRC 501(h) Lobbying & Schedule A Support",
     "5. Federal Grant Audits (2 CFR Part 200)",
-    "6. 50-Guide Reference Library & Checklist",
-    "7. Statutory Practice Questions",
+    "6. Donor Receipts & Quid Pro Quo (§§ 170(f)(8), 6115)",
+    "7. 50-Guide Reference Library & Checklist",
+    "8. Statutory Practice Questions",
 ]
 
 section = st.sidebar.radio("Compliance Workbench", SECTIONS)
@@ -453,9 +455,75 @@ elif section == "5. Federal Grant Audits (2 CFR Part 200)":
 
 
 # ---------------------------------------------------------------------------
-# SECTION 6: 50-GUIDE REFERENCE LIBRARY & IRS FORMATION CHECKLIST
+# SECTION 6: DONOR RECEIPTS & QUID PRO QUO DISCLOSURES
 # ---------------------------------------------------------------------------
-elif section == "6. 50-Guide Reference Library & Checklist":
+elif section == "6. Donor Receipts & Quid Pro Quo (§§ 170(f)(8), 6115)":
+    st.subheader("Donor Gift Acknowledgment & Quid Pro Quo Receipt Generator")
+    st.write(
+        "Generates contemporaneous written acknowledgments under **26 U.S.C. § 170(f)(8)** ($250+ gifts), "
+        "quid pro quo disclosure statements under **26 U.S.C. § 6115** (cash payments over $75 where goods "
+        "or services are provided), and noncash property threshold alerts under **26 U.S.C. § 170(f)(11)**."
+    )
+
+    d1, d2 = st.columns(2)
+    with d1:
+        org_name = st.text_input("Organization Legal Name", value="Community Legal Aid Project")
+        org_ein = st.text_input("Organization EIN", value="00-0000000")
+        donor_name = st.text_input("Donor Name", value="Jordan Rivera")
+        contrib_date = st.date_input("Contribution Date", value=date(2026, 12, 1))
+        contrib_type = st.selectbox("Contribution Type", options=["cash", "noncash"])
+    with d2:
+        cash_amt = st.number_input("Cash Contribution Amount ($)", min_value=0.0, value=250.0, step=25.0)
+        fmv_goods = st.number_input("FMV of Goods/Services Provided ($)", min_value=0.0, value=0.0, step=10.0)
+        goods_desc = st.text_input("Description of Goods/Services (if any)", value="")
+        prop_desc = st.text_input("Noncash Property Description (if noncash)", value="")
+        donor_est = st.number_input(
+            "Donor-Estimated Noncash Value ($) (for threshold checks only — omitted from letter)",
+            min_value=0.0,
+            value=0.0,
+            step=100.0,
+        )
+        intangible_rel = st.checkbox("Intangible religious benefits only (§ 170(f)(8)(B)(iii))")
+
+    rcpt = generate_donor_acknowledgment(
+        DonorReceiptInput(
+            organization_name=org_name,
+            organization_ein=org_ein,
+            donor_name=donor_name,
+            contribution_date=contrib_date,
+            contribution_type=contrib_type,
+            cash_amount=cash_amt,
+            fmv_goods_or_services_provided=fmv_goods,
+            goods_or_services_description=goods_desc,
+            noncash_property_description=prop_desc,
+            donor_estimated_noncash_value=donor_est,
+            is_intangible_religious_benefit_only=intangible_rel,
+        )
+    )
+
+    st.markdown("---")
+    r1, r2, r3 = st.columns(3)
+    r1.metric("§ 170(f)(8) CWA Required?", "YES" if rcpt["cwa_required_170f8"] else "NO")
+    r2.metric(
+        "§ 6115 Quid Pro Quo Required?",
+        "YES" if rcpt["quid_pro_quo_disclosure_required_6115"] else "NO",
+    )
+    r3.metric(
+        "Estimated Deductible Portion",
+        f"${rcpt['deductible_amount_usd']:,.2f}" if rcpt["deductible_amount_usd"] is not None else "Donor Determines",
+    )
+
+    for alert in rcpt["compliance_alerts"]:
+        st.warning(alert)
+
+    st.markdown("#### Ready-to-Send Written Acknowledgment")
+    st.code(rcpt["receipt_text"], language="text")
+
+
+# ---------------------------------------------------------------------------
+# SECTION 7: 50-GUIDE REFERENCE LIBRARY & IRS FORMATION CHECKLIST
+# ---------------------------------------------------------------------------
+elif section == "7. 50-Guide Reference Library & Checklist":
     tab_lib, tab_irs = st.tabs([
         "50-Guide Statutory Reference Library",
         "IRS 501(c)(3) Formation Do's & Don'ts",
@@ -506,9 +574,9 @@ elif section == "6. 50-Guide Reference Library & Checklist":
 
 
 # ---------------------------------------------------------------------------
-# SECTION 7: STATUTORY PRACTICE QUESTIONS
+# SECTION 8: STATUTORY PRACTICE QUESTIONS
 # ---------------------------------------------------------------------------
-elif section == "7. Statutory Practice Questions":
+elif section == "8. Statutory Practice Questions":
     st.subheader("Nonprofit & Federal Grant Compliance Practice Questions")
     quiz_path = os.path.join(BASE_DIR, "data", "quiz_bank.json")
     with open(quiz_path, "r", encoding="utf-8") as f:

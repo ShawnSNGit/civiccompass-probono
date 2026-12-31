@@ -12,11 +12,13 @@ Usage examples:
 """
 
 import argparse
+from datetime import date
 import json
 import sys
 from typing import List
 
 from core.articles_linter import lint_articles_of_incorporation, SAFE_HARBOR_CLAUSES
+from core.donor_receipts import DonorReceiptInput, generate_donor_acknowledgment
 from core.form1023_eligibility import Form1023Profile, evaluate_1023_eligibility
 from core.form990_determiner import Form990Input, determine_form990_requirement
 from core.lobbying_501h import calculate_501h_limits
@@ -92,6 +94,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_lint.add_argument("--file", type=str, default=None, help="Path to text file containing draft Articles")
     p_lint.add_argument("--sample", action="store_true", help="Run linter against IRS Pub 557 safe-harbor clauses")
 
+    # 7. Donor Gift Acknowledgment & Quid Pro Quo Receipt Generator
+    p_rcpt = sub.add_parser("donor-receipt", help="Generate IRC 170(f)(8) / 6115 donor acknowledgment receipt")
+    p_rcpt.add_argument("--org-name", type=str, required=True, help="Legal name of the 501(c)(3) organization")
+    p_rcpt.add_argument("--ein", type=str, required=True, help="Organization EIN (XX-XXXXXXX)")
+    p_rcpt.add_argument("--donor", type=str, required=True, help="Donor full name")
+    p_rcpt.add_argument("--date", type=str, required=True, help="Contribution date (YYYY-MM-DD)")
+    p_rcpt.add_argument("--type", type=str, default="cash", choices=["cash", "noncash"], help="Contribution type")
+    p_rcpt.add_argument("--amount", type=float, default=0.0, help="Cash contribution amount ($)")
+    p_rcpt.add_argument("--fmv-goods", type=float, default=0.0, help="FMV of goods or services provided ($)")
+    p_rcpt.add_argument("--goods-desc", type=str, default="", help="Description of goods or services provided")
+    p_rcpt.add_argument("--property-desc", type=str, default="", help="Description of noncash property donated")
+    p_rcpt.add_argument("--donor-est-value", type=float, default=0.0, help="Donor-estimated noncash value ($) for IRS threshold checks only")
+    p_rcpt.add_argument("--intangible-religious", action="store_true", help="Only intangible religious benefits were provided")
+
     return parser
 
 
@@ -157,6 +173,22 @@ def main(argv: List[str] = None) -> int:
         else:
             text = sys.stdin.read()
         result = lint_articles_of_incorporation(text)
+    elif args.command == "donor-receipt":
+        result = generate_donor_acknowledgment(
+            DonorReceiptInput(
+                organization_name=args.org_name,
+                organization_ein=args.ein,
+                donor_name=args.donor,
+                contribution_date=date.fromisoformat(args.date),
+                contribution_type=args.type,
+                cash_amount=args.amount,
+                fmv_goods_or_services_provided=args.fmv_goods,
+                goods_or_services_description=args.goods_desc,
+                noncash_property_description=args.property_desc,
+                donor_estimated_noncash_value=args.donor_est_value,
+                is_intangible_religious_benefit_only=args.intangible_religious,
+            )
+        )
     else:
         parser.print_help()
         return 1
