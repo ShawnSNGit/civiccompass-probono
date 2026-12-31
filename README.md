@@ -16,7 +16,7 @@ Small nonprofits and volunteer boards routinely lose tax-exempt status or face f
 
 3. **Annual Form 990 Series Determiner & Deadline Calculator (`core/form990_determiner.py`)**
    * Determines whether an organization must file `Form 990-N` ($\le \$50,000$), `Form 990-EZ` ($< \$200,000$ gross receipts and $< \$500,000$ assets), full `Form 990`, or `Form 990-PF`, plus `Form 990-T` when gross Unrelated Business Income reaches \$1,000 (26 U.S.C. § 6012(a)(2)).
-   * Computes exact original due dates (15th day of the 5th month after fiscal year-end under 26 C.F.R. § 1.6033-2(e)), Form 8868 6-month extended due dates, and IRC § 6033(j) automatic revocation warnings.
+   * Computes exact original due dates (15th day of the 5th month after fiscal year-end under 26 C.F.R. § 1.6033-2(e)), Form 8868 6-month extended due dates, weekend-adjusted filing dates under 26 U.S.C. § 7503, and IRC § 6033(j) automatic revocation warnings.
 
 4. **IRC §§ 501(h) & 4911 Lobbying Expenditure Calculator (`core/lobbying_501h.py`)**
    * Implements the statutory sliding scale under 26 U.S.C. § 4911(c)(2) (20% / 15% / 10% / 5% tiers up to the \$1,000,000 cap), the 25% grassroots lobbying ceiling (§ 4911(c)(4)), the 25% excess lobbying excise tax (§ 4911(a)(1)), and the 150% multi-year revocation ceiling (26 C.F.R. § 1.501(h)-3(b)).
@@ -31,32 +31,45 @@ Small nonprofits and volunteer boards routinely lose tax-exempt status or face f
      * **\$50,000** per-subaward MTDC inclusion cap (2 C.F.R. § 200.1, raised from \$25,000);
      * **\$10,000** equipment capitalization and unused supplies threshold (2 C.F.R. §§ 200.313(e), 200.314(a), raised from \$5,000).
    * Includes agency-specific compliance checklists for HUD CDBG, FEMA Public Assistance, DOJ Byrne JAG, EPA Grants, and DOT Discretionary Infrastructure Grants.
+   * Supports additional 2 C.F.R. § 200.1 MTDC exclusions (rent, participant support costs, scholarships/fellowships, tuition remission, and patient care charges).
+
+7. **Donor Gift Acknowledgment & Quid Pro Quo Receipt Generator (`core/donor_receipts.py`)**
+   * Generates copy-pasteable contemporaneous written acknowledgments compliant with 26 U.S.C. § 170(f)(8) (\$250+ threshold) and IRS Publication 1771.
+   * Calculates deductible portions for quid pro quo cash contributions over \$75 under 26 U.S.C. § 6115, surfaces § 6714 penalty alerts (\$10 per contribution, \$5,000 per event cap), omits dollar valuations for noncash property, and flags Form 8283 (\$500+) and qualified appraisal (\$5,000+) rules under § 170(f)(11).
+
+8. **Rev. Proc. 2014-11 Automatic Revocation Reinstatement Advisor (`core/reinstatement_advisor.py`)**
+   * Evaluates all four IRS Revenue Procedure 2014-11 pathways after automatic revocation under 26 U.S.C. § 6033(j): Section 4 (Streamlined Retroactive within 15 months), Section 5 (Retroactive within 15 months with reasonable cause for 1+ year), Section 6 (Retroactive after 15 months with reasonable cause for all 3 years), and Section 7 (Post-Mark Date prospective reinstatement).
 
 ## Repository Structure
 
 ```text
 civiccompass-probono/
+├── .github/workflows/ci.yml       # Python 3.10–3.12 unittest & CLI CI matrix
 ├── app.py                         # Streamlit compliance workbench UI
 ├── cli.py                         # Zero-dependency command-line interface
 ├── requirements.txt               # Python dependency list (streamlit)
+├── LICENSE                        # MIT License
+├── CONTRIBUTING.md                # Contribution & statutory citation standards
 ├── assets/
 │   └── styles.css                 # Editorial stylesheet
 ├── core/
 │   ├── __init__.py
 │   ├── form1023_eligibility.py    # Rev. Proc. 2024-5 & IRC § 508(a) evaluator
 │   ├── articles_linter.py         # 26 C.F.R. § 1.501(c)(3)-1(b) clause linter
-│   ├── form990_determiner.py      # Form 990/990-EZ/990-N/990-T & deadline rules
+│   ├── form990_determiner.py      # Form 990/990-EZ/990-N/990-T & IRC § 7503 dates
 │   ├── lobbying_501h.py           # IRC §§ 501(h) & 4911 sliding-scale calculator
 │   ├── public_support.py          # Schedule A Part II 2% cap & support fraction
-│   └── uniform_guidance.py        # 2 C.F.R. Part 200 (2024 revisions) calculator
+│   ├── uniform_guidance.py        # 2 C.F.R. Part 200 (2024 revisions) calculator
+│   ├── donor_receipts.py          # IRC §§ 170(f)(8) & 6115 acknowledgment generator
+│   └── reinstatement_advisor.py   # IRS Rev. Proc. 2014-11 pathway advisor
 ├── data/
 │   ├── guides_content.json        # 50 statutory reference guides
 │   ├── irs_dos_donts.json         # 4-phase formation checklists
-│   └── quiz_bank.json             # Statutory compliance practice questions
+│   └── quiz_bank.json             # 36 statutory compliance practice questions
 ├── docs/
 │   └── STATUTORY_REFERENCE.md     # Summary of statutory formulas and citations
 └── tests/
-    └── test_core_compliance.py    # Unit test suite
+    └── test_core_compliance.py    # Unit test suite (26 tests)
 ```
 
 ## Quick Start
@@ -82,10 +95,21 @@ python3 cli.py lobbying --epe 750000 --direct 60000 --grassroots 20000
 python3 cli.py support --gifts 600000 --investment 25000 --donors 120000,80000,45000
 
 # Calculate 2 CFR Part 200 Single Audit applicability and 15% MTDC indirect cost recovery
-python3 cli.py uniform-guidance --federal-expended 850000 --direct 500000 --equipment 30000 --subawards 80000,35000
+python3 cli.py uniform-guidance --federal-expended 850000 --direct 500000 --equipment 30000 --subawards 80000,35000 --other-exclusions 10000
 
 # Audit draft Articles of Incorporation against 26 CFR § 1.501(c)(3)-1(b)
 python3 cli.py lint-articles --sample
+
+# Generate an IRC §§ 170(f)(8) / 6115 donor gift acknowledgment or quid pro quo receipt
+python3 cli.py donor-receipt --org-name "Neighborhood Legal Aid" --ein 12-3456789 --donor "Sam Patel" --date 2026-10-20 --amount 150 --fmv-goods 60 --goods-desc "Annual benefit dinner"
+
+# Evaluate IRS Rev. Proc. 2014-11 automatic revocation reinstatement pathways
+python3 cli.py reinstatement --revocation-date 2026-05-15 --apply-date 2026-11-01
+
+# List or search the offline 50-guide nonprofit statutory reference library
+python3 cli.py guides --list
+python3 cli.py guides --query UBIT
+python3 cli.py guides --index 1
 ```
 
 ### 2. Launch the Interactive Web Workbench

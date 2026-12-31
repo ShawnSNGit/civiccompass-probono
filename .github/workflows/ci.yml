@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Byte-compile Python modules
+        run: python3 -m py_compile app.py cli.py core/*.py tests/*.py
+
+      - name: Run unit test suite
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Run CLI smoke checks
+        run: |
+          python3 cli.py eligibility --receipts 35000 --assets 40000 --entity corporation > /dev/null
+          python3 cli.py form990 --receipts 145000 --assets 310000 --ubi 1500 --fye 6 --year 2026 > /dev/null
+          python3 cli.py lobbying --epe 750000 --direct 60000 --grassroots 20000 > /dev/null
+          python3 cli.py support --gifts 600000 --investment 25000 --donors 120000,80000,45000 > /dev/null
+          python3 cli.py uniform-guidance --federal-expended 850000 --direct 500000 --equipment 30000 --subawards 80000,35000 --other-exclusions 10000 > /dev/null
+          python3 cli.py lint-articles --sample > /dev/null
+          python3 cli.py donor-receipt --org-name "Civic Test Org" --ein 12-3456789 --donor "Alex Smith" --date 2026-12-01 --amount 250 > /dev/null
+          python3 cli.py reinstatement --revocation-date 2026-05-15 --apply-date 2026-11-01 > /dev/null
+          python3 cli.py guides --list > /dev/null
